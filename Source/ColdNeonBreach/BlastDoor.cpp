@@ -60,14 +60,24 @@ void ABlastDoor::RegisterTerminalHacked()
 
 	if (TerminalsHacked >= RequiredTerminals)
 	{
-		bIsUnlocked = true;
-		DoorPanelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		OnDoorUnlocked();
+		ForceUnlock();
+	}
+}
 
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Green, TEXT("BLAST DOOR UNLOCKED! PATH CLEAR."));
-		}
+void ABlastDoor::ForceUnlock()
+{
+	if (bIsUnlocked) return;
+
+	bIsUnlocked = true;
+	if (DoorPanelMesh)
+	{
+		DoorPanelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	OnDoorUnlocked();
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Green, TEXT("BLAST DOOR UNLOCKED! PATH CLEAR."));
 	}
 }
 

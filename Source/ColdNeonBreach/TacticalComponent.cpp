@@ -17,6 +17,7 @@
 #include "StateAIController.h"
 #include "BlastDoor.h"
 #include "EngineUtils.h"
+#include "ColdNeonBreach.h"
 
 UTacticalComponent::UTacticalComponent()
 {
@@ -389,22 +390,19 @@ void UTacticalComponent::FireWeapon()
 	Params.bTraceComplex = true;
 	Params.bReturnPhysicalMaterial = true;
 
-	bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, Params);
+	bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Weapon, Params);
 	UHealthComponent* TargetHealth = (bHit && Hit.GetActor()) ? Hit.GetActor()->FindComponentByClass<UHealthComponent>() : nullptr;
 
 	if (!TargetHealth)
 	{
-		FCollisionObjectQueryParams ObjectParams;
-		ObjectParams.AddObjectTypesToQuery(ECC_Pawn);
-		ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-		ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
-		ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
-
+		// Forgiving fallback (e.g. drone shot from below). Same Weapon channel, so capsules are
+		// still ignored and a skeletal hit keeps its BoneName.
 		FCollisionQueryParams SweepParams;
 		SweepParams.AddIgnoredActor(Owner);
+		SweepParams.bReturnPhysicalMaterial = true;
 
 		FHitResult SweepHit;
-		if (GetWorld()->SweepSingleByObjectType(SweepHit, TraceStart, TraceEnd, FQuat::Identity, ObjectParams, FCollisionShape::MakeSphere(15.0f), SweepParams))
+		if (GetWorld()->SweepSingleByChannel(SweepHit, TraceStart, TraceEnd, FQuat::Identity, ECC_Weapon, FCollisionShape::MakeSphere(15.0f), SweepParams))
 		{
 			if (SweepHit.GetActor())
 			{
@@ -499,10 +497,11 @@ void UTacticalComponent::CheatUnlockAllDoors()
 	{
 		if (ABlastDoor* Door = *It)
 		{
-			Door->bIsUnlocked = true;
-			DoorPanelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Door->OnDoorUnlocked();
-			UnlockedCount++;
+			if (!Door->bIsUnlocked)
+			{
+				Door->ForceUnlock();
+				UnlockedCount++;
+			}
 		}
 	}
 

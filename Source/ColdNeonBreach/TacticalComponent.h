@@ -50,7 +50,6 @@ protected:
 
 public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
-	UStaticMeshComponent* DoorPanelMesh;
 	// -THIRD-PERSON RAYCAST ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Interaction")
 	float MaxCameraTraceDistance = 700.0f;
