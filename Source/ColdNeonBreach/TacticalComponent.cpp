@@ -1,0 +1,515 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "TacticalComponent.h"
+#include "BiometricsComponent.h"
+#include "HackableInterface.h"
+#include "EMPDecoy.h"
+#include "Perception/AISense_Hearing.h"
+#include "Kismet/GameplayStatics.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "DrawDebugHelpers.h"
+#include "HealthComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Camera/CameraComponent.h"
+#include "StateAIController.h"
+#include "BlastDoor.h"
+#include "EngineUtils.h"
+
+UTacticalComponent::UTacticalComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void UTacticalComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (AActor* Owner = GetOwner())
+	{
+		BiometricsComp = Owner->FindComponentByClass<UBiometricsComponent>();
+	}
+
+	OnEMPCountChanged.Broadcast(EMPChips);
+}
+
+void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	if (BiometricsComp && BiometricsComp->bHasPassedOut)
+	{
+		if (BiometricsComp->bIsHacking)
+		{
+			StopHacking();
+		}
+		return;
+	}
+
+	PerformInteractionTrace();
+
+	if (BiometricsComp && BiometricsComp->bIsHacking)
+	{
+		const float StressRate = (ActiveTerminal != nullptr) ? ActiveProtocolData.StressBPMPerSecond : HackingStressBPMPerSecond;
+		BiometricsComp->IncreaseBPM(StressRate * DeltaTime);
+	}
+	if (AActor* Owner = GetOwner())
+	{
+		if (UCameraComponent* FollowCam = Owner->FindComponentByClass<UCameraComponent>())
+		{
+			const float TargetFOV = bIsAiming ? AimDownSightsFOV : DefaultFOV;
+			CurrentCameraFOV = FMath::FInterpTo(CurrentCameraFOV, TargetFOV, DeltaTime, AimInterpSpeed);
+
+			float ShakeOffsetFOV = 0.0f;
+			if (BiometricsComp && BiometricsComp->CurrentBPM > 140.0f)
+			{
+				const float StressRatio = (BiometricsComp->CurrentBPM - 140.0f) / 40.0f;
+				ShakeOffsetFOV += FMath::Sin(GetWorld()->GetTimeSeconds() * 18.0f) * (1.8f * StressRatio);
+			}
+
+			if (TraumaShakeIntensity > 0.0f)
+			{
+				ShakeOffsetFOV += FMath::FRandRange(-2.5f, 2.5f) * TraumaShakeIntensity;
+				TraumaShakeIntensity = FMath::FInterpTo(TraumaShakeIntensity, 0.0f, DeltaTime, 8.0f);
+			}
+
+			FollowCam->SetFieldOfView(CurrentCameraFOV + ShakeOffsetFOV);
+		}
+	}
+}
+
+void UTacticalComponent::PerformInteractionTrace()
+{
+	AActor* Owner = GetOwner();
+	if (!Owner) return;
+
+	APlayerCameraManager* CamManager = UGameplayStatics::GetPlayerCameraManager(GetWorld(), 0);
+	if (!CamManager) return;
+
+	const FVector TraceStart = CamManager->GetCameraLocation();
+	const FVector TraceDir = CamManager->GetCameraRotation().Vector();
+	const FVector TraceEnd = TraceStart + (TraceDir * MaxCameraTraceDistance);
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(Owner);
+
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, Params);
+
+	AActor* NewFocusedActor = nullptr;
+	FText NewPrompt = FText::GetEmpty();
+
+	if (bHit && Hit.GetActor())
+	{
+		AActor* HitActor = Hit.GetActor();
+
+		if (HitActor->Implements<UHackableInterface>())
+		{
+			const float DistanceToBody = FVector::Dist(Owner->GetActorLocation(), Hit.ImpactPoint);
+			if (DistanceToBody <= MaxBodyInteractionDistance)
+			{
+				NewFocusedActor = HitActor;
+				NewPrompt = IHackableInterface::Execute_GetInteractionPrompt(HitActor);
+			}
+		}
+	}
+
+	if (bDrawDebugTrace)
+	{
+		const FColor LineColor = (NewFocusedActor != nullptr) ? FColor::Green : FColor::Red;
+		DrawDebugLine(GetWorld(), TraceStart, bHit ? Hit.ImpactPoint : TraceEnd, LineColor, false, -1.0f, 0, 1.0f);
+	}
+
+	if (NewFocusedActor != FocusedActor || !NewPrompt.EqualTo(LastPromptText))
+	{
+		FocusedActor = NewFocusedActor;
+		LastPromptText = NewPrompt;
+		OnInteractionPromptChanged.Broadcast(FocusedActor != nullptr, LastPromptText);
+	}
+}
+
+void UTacticalComponent::SetActiveHidingSpot(AActor* NewHidingSpot)
+{
+	ActiveHidingSpot = NewHidingSpot;
+}
+
+void UTacticalComponent::TryInteract()
+{
+	if (BiometricsComp && BiometricsComp->bHasPassedOut) return;
+
+	if (ActiveHidingSpot && ActiveHidingSpot->Implements<UHackableInterface>())
+	{
+		IHackableInterface::Execute_Interact(ActiveHidingSpot, GetOwner());
+		return;
+	}
+
+	if (IsCurrentlyHacking())
+	{
+		StopHacking();
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Orange, TEXT("HACK ABORTED BY OPERATIVE!"));
+		}
+		return;
+	}
+
+	if (FocusedActor && FocusedActor->Implements<UHackableInterface>())
+	{
+		IHackableInterface::Execute_Interact(FocusedActor, GetOwner());
+	}
+}
+
+void UTacticalComponent::StartTerminalHack(ATerminal* TargetTerminal)
+{
+	if (!TargetTerminal || !BiometricsComp || BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHiding)
+	{
+		return;
+	}
+
+	ActiveTerminal = TargetTerminal;
+	ActiveProtocolData = TargetTerminal->GetProtocolData();
+
+	if (ActiveProtocolData.CodeSequence.Num() == 0)
+	{
+		ActiveProtocolData.CodeSequence = { 1, 3, 2, 4 };
+	}
+
+	CurrentHackStepIndex = 0;
+	BiometricsComp->bIsHacking = true;
+
+	OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, ActiveProtocolData.CodeSequence, CurrentHackStepIndex);
+	PrintHackSequenceStatus();
+}
+
+void UTacticalComponent::StartHacking()
+{
+	if (!BiometricsComp || BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating) return;
+	BiometricsComp->bIsHacking = true;
+}
+
+void UTacticalComponent::StopHacking()
+{
+	if (BiometricsComp)
+	{
+		BiometricsComp->bIsHacking = false;
+	}
+
+	ActiveTerminal = nullptr;
+	CurrentHackStepIndex = 0;
+	OnHackMinigameUpdated.Broadcast(false, FText::GetEmpty(), TArray<int32>(), 0);
+}
+
+void UTacticalComponent::SubmitHackInput(int32 InputDigit)
+{
+	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
+
+	const TArray<int32>& Seq = ActiveProtocolData.CodeSequence;
+	if (!Seq.IsValidIndex(CurrentHackStepIndex)) return;
+
+	if (Seq[CurrentHackStepIndex] == InputDigit)
+	{
+		CurrentHackStepIndex++;
+
+		if (CurrentHackStepIndex >= Seq.Num())
+		{
+			ATerminal* CompletedTerminal = ActiveTerminal;
+			StopHacking();
+			CompletedTerminal->CompleteTerminalHack();
+			return;
+		}
+
+		OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, Seq, CurrentHackStepIndex);
+		PrintHackSequenceStatus();
+	}
+	else
+	{
+		CurrentHackStepIndex = 0;
+
+		if (BiometricsComp)
+		{
+			BiometricsComp->IncreaseBPM(ActiveProtocolData.ErrorPenaltyBPM);
+		}
+
+		if (AActor* Owner = GetOwner())
+		{
+			UAISense_Hearing::ReportNoiseEvent(
+				GetWorld(),
+				Owner->GetActorLocation(),
+				1.0f,
+				Owner,
+				1800.0f,
+				FName("HackErrorAlarm")
+			);
+		}
+
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Red,
+				FString::Printf(TEXT("BREACH ERROR! +%d BPM & ALARM TRIGGERED! SEQUENCE RESET!"), FMath::RoundToInt(ActiveProtocolData.ErrorPenaltyBPM)));
+		}
+
+		OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, Seq, CurrentHackStepIndex);
+		PrintHackSequenceStatus();
+	}
+}
+
+bool UTacticalComponent::IsCurrentlyHacking() const
+{
+	return BiometricsComp && BiometricsComp->bIsHacking && (ActiveTerminal != nullptr);
+}
+
+void UTacticalComponent::PrintHackSequenceStatus() const
+{
+	if (!GEngine) return;
+
+	FString SeqStr;
+	for (int32 i = 0; i < ActiveProtocolData.CodeSequence.Num(); ++i)
+	{
+		if (i < CurrentHackStepIndex)
+		{
+			SeqStr += TEXT("[OK] ");
+		}
+		else if (i == CurrentHackStepIndex)
+		{
+			SeqStr += FString::Printf(TEXT(">>[%d]<< "), ActiveProtocolData.CodeSequence[i]);
+		}
+		else
+		{
+			SeqStr += FString::Printf(TEXT("[%d] "), ActiveProtocolData.CodeSequence[i]);
+		}
+	}
+
+	GEngine->AddOnScreenDebugMessage(777, 10.0f, FColor::Yellow,
+		FString::Printf(TEXT("%s | PRESS KEYS (1-4): %s  (Press E to Abort)"), *ActiveProtocolData.ProtocolTitle.ToString(), *SeqStr));
+}
+
+void UTacticalComponent::AddEMPChip(int32 Amount)
+{
+	EMPChips = FMath::Max(0, EMPChips + Amount);
+	OnEMPCountChanged.Broadcast(EMPChips);
+}
+
+void UTacticalComponent::ThrowEMP()
+{
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding))
+	{
+		return;
+	}
+
+	if (EMPChips <= 0 || !DecoyClass) return;
+
+	AActor* Owner = GetOwner();
+	APlayerCameraManager* CamManager = UGameplayStatics::GetPlayerCameraManager(GetWorld(), 0);
+	if (!Owner || !CamManager) return;
+
+	FRotator AimRotation = CamManager->GetCameraRotation();
+	AimRotation.Pitch += 8.0f;
+	const FVector AimDir = AimRotation.Vector();
+
+	const FVector SpawnLocation = Owner->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f) + (AimDir * 65.0f);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = Owner;
+	SpawnParams.Instigator = Cast<APawn>(Owner);
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	if (GetWorld()->SpawnActor<AEMPDecoy>(DecoyClass, SpawnLocation, AimRotation, SpawnParams))
+	{
+		EMPChips--;
+		OnEMPCountChanged.Broadcast(EMPChips);
+	}
+}
+
+void UTacticalComponent::SetAiming(bool bNewAiming)
+{
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsHiding || BiometricsComp->bIsHacking))
+	{
+		bNewAiming = false;
+	}
+
+	if (bIsAiming != bNewAiming)
+	{
+		bIsAiming = bNewAiming;
+		OnAimStateChanged.Broadcast(bIsAiming);
+	}
+}
+
+void UTacticalComponent::ReloadWeapon()
+{
+	if (IsCurrentlyHacking() || (BiometricsComp && BiometricsComp->bHasPassedOut)) return;
+
+	CurrentAmmo = MaxAmmo;
+	OnAmmoChanged.Broadcast(CurrentAmmo, MaxAmmo);
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, FString::Printf(TEXT("WEAPON RELOADED [%d/%d]"), CurrentAmmo, MaxAmmo));
+	}
+}
+
+void UTacticalComponent::FireWeapon()
+{
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding))
+	{
+		return;
+	}
+
+	if (CurrentAmmo <= 0)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Red, TEXT("OUT OF AMMO! PRESS [R] TO RELOAD!"));
+		}
+		return;
+	}
+
+	AActor* Owner = GetOwner();
+	APlayerCameraManager* CamManager = UGameplayStatics::GetPlayerCameraManager(GetWorld(), 0);
+	if (!Owner || !CamManager) return;
+
+	CurrentAmmo--;
+	TriggerCameraShake(0.8f);
+	OnAmmoChanged.Broadcast(CurrentAmmo, MaxAmmo);
+
+	if (BiometricsComp)
+	{
+		BiometricsComp->IncreaseBPM(6.0f);
+	}
+
+	UAISense_Hearing::ReportNoiseEvent(GetWorld(), Owner->GetActorLocation(), 1.0f, Owner, 2500.0f, FName("Gunshot"));
+
+	const FVector TraceStart = CamManager->GetCameraLocation();
+	const FVector TraceEnd = TraceStart + (CamManager->GetCameraRotation().Vector() * WeaponRange);
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(Owner);
+	Params.bTraceComplex = true;
+	Params.bReturnPhysicalMaterial = true;
+
+	bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, Params);
+	UHealthComponent* TargetHealth = (bHit && Hit.GetActor()) ? Hit.GetActor()->FindComponentByClass<UHealthComponent>() : nullptr;
+
+	if (!TargetHealth)
+	{
+		FCollisionObjectQueryParams ObjectParams;
+		ObjectParams.AddObjectTypesToQuery(ECC_Pawn);
+		ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+		ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+		ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+
+		FCollisionQueryParams SweepParams;
+		SweepParams.AddIgnoredActor(Owner);
+
+		FHitResult SweepHit;
+		if (GetWorld()->SweepSingleByObjectType(SweepHit, TraceStart, TraceEnd, FQuat::Identity, ObjectParams, FCollisionShape::MakeSphere(15.0f), SweepParams))
+		{
+			if (SweepHit.GetActor())
+			{
+				TargetHealth = SweepHit.GetActor()->FindComponentByClass<UHealthComponent>();
+				if (TargetHealth)
+				{
+					Hit = SweepHit;
+					bHit = true;
+				}
+			}
+		}
+	}
+
+	if (bDrawDebugTrace)
+	{
+		DrawDebugLine(GetWorld(), Owner->GetActorLocation() + FVector(0, 0, 50), bHit ? Hit.ImpactPoint : TraceEnd, TargetHealth ? FColor::Green : FColor::Orange, false, 1.2f, 0, 1.5f);
+	}
+
+	if (TargetHealth)
+	{
+		TargetHealth->ApplyTacticalDamage(WeaponDamage, Hit.BoneName, Owner);
+	}
+}
+
+void UTacticalComponent::TriggerCameraShake(float Intensity)
+{
+	TraumaShakeIntensity = FMath::Clamp(TraumaShakeIntensity + Intensity, 0.0f, 2.0f);
+
+	if (CombatCameraShakeClass)
+	{
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
+		{
+			PC->ClientStartCameraShake(CombatCameraShakeClass, Intensity);
+		}
+	}
+}
+
+void UTacticalComponent::CheatToggleDebugVisuals()
+{
+#if !UE_BUILD_SHIPPING
+	bDrawDebugTrace = !bDrawDebugTrace;
+
+	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
+	{
+		if (AStateAIController* AICon = *It)
+		{
+			AICon->bDrawDebugAI = bDrawDebugTrace;
+		}
+	}
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Cyan,
+			FString::Printf(TEXT("[DEBUG SYSTEM] Visual Debugging (Traces & AI Cones): %s"), bDrawDebugTrace ? TEXT("ENABLED") : TEXT("DISABLED")));
+	}
+#endif
+}
+
+void UTacticalComponent::CheatToggleGodMode()
+{
+#if !UE_BUILD_SHIPPING
+	if (BiometricsComp)
+	{
+		BiometricsComp->bGodMode = !BiometricsComp->bGodMode;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Green,
+				FString::Printf(TEXT("[CHEAT] Biometric God Mode (70 BPM Lock): %s"), BiometricsComp->bGodMode ? TEXT("ON") : TEXT("OFF")));
+		}
+	}
+#endif
+}
+
+void UTacticalComponent::CheatGrantResources()
+{
+#if !UE_BUILD_SHIPPING
+	AddEMPChip(5);
+	ReloadWeapon();
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Yellow, TEXT("[CHEAT] Granted +5 EMP Chips & Full Ammo!"));
+	}
+#endif
+}
+
+void UTacticalComponent::CheatUnlockAllDoors()
+{
+#if !UE_BUILD_SHIPPING
+	int32 UnlockedCount = 0;
+	for (TActorIterator<ABlastDoor> It(GetWorld()); It; ++It)
+	{
+		if (ABlastDoor* Door = *It)
+		{
+			Door->bIsUnlocked = true;
+			DoorPanelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Door->OnDoorUnlocked();
+			UnlockedCount++;
+		}
+	}
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor::Magenta,
+			FString::Printf(TEXT("[CHEAT - LEVEL SKIP] Force-Unlocked %d Blast Door(s)!"), UnlockedCount));
+	}
+#endif
+}

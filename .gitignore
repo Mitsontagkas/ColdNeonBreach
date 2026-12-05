@@ -1,0 +1,19 @@
+# Unreal Engine 5 build & temporary directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+.idea/
+Content/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.xcodeproj
+*.xcworkspace
+*.slnx
+# OS generated files
+.DS_Store
+Thumbs.db

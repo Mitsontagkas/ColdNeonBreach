@@ -1,0 +1,72 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "HealthComponent.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth, bool, bWasCriticalHit, FName, HitBone);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEntityDiedSignature, AActor*, Killer);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEMPStunChangedSignature, bool, bIsStunned);
+
+UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
+class COLDNEONBREACH_API UHealthComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UHealthComponent();
+
+protected:
+	virtual void BeginPlay() override;
+	FTimerHandle StunTimerHandle;
+	void EndEMPStun();
+
+public:
+	// --- life&armor ---
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Health")
+	float MaxHealth = 100.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Health")
+	float CurrentHealth = 100.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Health")
+	bool bIsDead = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Armor")
+	bool bIsArmored = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Armor")
+	float ArmorDamageMultiplier = 0.25f;
+
+	// reg coliss 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|RegionalDamage")
+	FName WeakSpotBoneName = FName("head");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|RegionalDamage")
+	float CriticalHitMultiplier = 2.5f;
+
+	// emp stun
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|EMP")
+	bool bCanBeStunnedByEMP = true;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|EMP")
+	bool bIsStunned = false;
+
+	// --- DELEGATES ---
+	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
+	FOnHealthChangedSignature OnHealthChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
+	FOnEntityDiedSignature OnEntityDied;
+
+	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
+	FOnEMPStunChangedSignature OnEMPStunChanged;
+
+	UFUNCTION(BlueprintCallable, Category = "Combat|Actions")
+	void ApplyTacticalDamage(float BaseDamage, FName HitBoneName, AActor* DamageCauser);
+
+	UFUNCTION(BlueprintCallable, Category = "Combat|Actions")
+	void ApplyEMPStun(float StunDuration = 5.0f);
+};
