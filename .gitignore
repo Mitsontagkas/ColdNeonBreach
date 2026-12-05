@@ -5,7 +5,6 @@ Intermediate/
 Saved/
 .vs/
 .idea/
-Content/
 *.sln
 *.suo
 *.opensdf
@@ -17,3 +16,12 @@ Content/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Heavy third-party / GASP / MetaHuman / Fab assets (~3.22 GB)
+Content/Characters/
+Content/MetaHumans/
+Content/Fab/
+
+# Local Unreal Engine user folders
+Content/Developers/
+Content/Collections/
