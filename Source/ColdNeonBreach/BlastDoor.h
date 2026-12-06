@@ -57,6 +57,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BlastDoor|Actions")
 	void RegisterTerminalHacked();
 
+	// Single unlock path: used by RegisterTerminalHacked and by the non-shipping UnlockAllDoors cheat.
+	UFUNCTION(BlueprintCallable, Category = "BlastDoor|Actions")
+	void ForceUnlock();
+
 	// Blueprint Event for open sound or ghange color from red to green
 	UFUNCTION(BlueprintImplementableEvent, Category = "BlastDoor|Events")
 	void OnDoorUnlocked();
