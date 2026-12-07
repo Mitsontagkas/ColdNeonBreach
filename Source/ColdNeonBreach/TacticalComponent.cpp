@@ -8,6 +8,8 @@
 #include "Perception/AISense_Hearing.h"
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Camera/CameraShakeBase.h"
+#include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "DrawDebugHelpers.h"
@@ -36,6 +38,12 @@ void UTacticalComponent::BeginPlay()
 	OnEMPCountChanged.Broadcast(EMPChips);
 }
 
+void UTacticalComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopStressShake(true);
+	Super::EndPlay(EndPlayReason);
+}
+
 void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -46,7 +54,16 @@ void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		{
 			StopHacking();
 		}
+		SetAiming(false);
+		StopStressShake(false);
 		return;
+	}
+
+	// SetAiming() only blocks *entering* ADS. If the player starts hiding/hacking while
+	// already holding aim, drop out of ADS here so OnAimStateChanged (camera/anim) stays in sync.
+	if (bIsAiming && BiometricsComp && (BiometricsComp->bIsHiding || BiometricsComp->bIsHacking))
+	{
+		SetAiming(false);
 	}
 
 	PerformInteractionTrace();
@@ -62,23 +79,11 @@ void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		{
 			const float TargetFOV = bIsAiming ? AimDownSightsFOV : DefaultFOV;
 			CurrentCameraFOV = FMath::FInterpTo(CurrentCameraFOV, TargetFOV, DeltaTime, AimInterpSpeed);
-
-			float ShakeOffsetFOV = 0.0f;
-			if (BiometricsComp && BiometricsComp->CurrentBPM > 140.0f)
-			{
-				const float StressRatio = (BiometricsComp->CurrentBPM - 140.0f) / 40.0f;
-				ShakeOffsetFOV += FMath::Sin(GetWorld()->GetTimeSeconds() * 18.0f) * (1.8f * StressRatio);
-			}
-
-			if (TraumaShakeIntensity > 0.0f)
-			{
-				ShakeOffsetFOV += FMath::FRandRange(-2.5f, 2.5f) * TraumaShakeIntensity;
-				TraumaShakeIntensity = FMath::FInterpTo(TraumaShakeIntensity, 0.0f, DeltaTime, 8.0f);
-			}
-
-			FollowCam->SetFieldOfView(CurrentCameraFOV + ShakeOffsetFOV);
+			FollowCam->SetFieldOfView(CurrentCameraFOV);
 		}
 	}
+
+	UpdateStressShake();
 }
 
 void UTacticalComponent::PerformInteractionTrace()
@@ -429,15 +434,85 @@ void UTacticalComponent::FireWeapon()
 
 void UTacticalComponent::TriggerCameraShake(float Intensity)
 {
-	TraumaShakeIntensity = FMath::Clamp(TraumaShakeIntensity + Intensity, 0.0f, 2.0f);
+	PlayOneShotShake(CombatCameraShakeClass, Intensity);
+}
 
-	if (CombatCameraShakeClass)
+void UTacticalComponent::TriggerHitShake(float Intensity)
+{
+	PlayOneShotShake(HitCameraShakeClass, Intensity);
+}
+
+APlayerController* UTacticalComponent::GetOwnerPlayerController() const
+{
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	return OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
+}
+
+void UTacticalComponent::PlayOneShotShake(TSubclassOf<UCameraShakeBase> ShakeClass, float Scale) const
+{
+	if (!ShakeClass || Scale <= 0.0f)
 	{
-		if (APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
+		return;
+	}
+
+	if (APlayerController* PC = GetOwnerPlayerController())
+	{
+		PC->ClientStartCameraShake(ShakeClass, Scale);
+	}
+}
+
+void UTacticalComponent::UpdateStressShake()
+{
+	if (!StressCameraShakeClass || !BiometricsComp)
+	{
+		StopStressShake(false);
+		return;
+	}
+
+	const float Range = FMath::Max(StressShakeFullBPM - StressShakeStartBPM, 1.0f);
+	const float StressAlpha = FMath::Clamp((BiometricsComp->CurrentBPM - StressShakeStartBPM) / Range, 0.0f, 1.0f);
+
+	if (StressAlpha <= 0.0f)
+	{
+		StopStressShake(false);
+		return;
+	}
+
+	const float TargetScale = StressAlpha * StressShakeMaxScale;
+
+	// Restart if the instance ended (e.g. the asset was given a finite Duration).
+	if (!ActiveStressShake.IsValid() || ActiveStressShake->IsFinished())
+	{
+		APlayerController* PC = GetOwnerPlayerController();
+		if (!PC || !PC->PlayerCameraManager)
 		{
-			PC->ClientStartCameraShake(CombatCameraShakeClass, Intensity);
+			return;
+		}
+		ActiveStressShake = PC->PlayerCameraManager->StartCameraShake(StressCameraShakeClass, TargetScale);
+	}
+
+	if (ActiveStressShake.IsValid())
+	{
+		ActiveStressShake->ShakeScale = TargetScale;
+	}
+}
+
+void UTacticalComponent::StopStressShake(bool bImmediately)
+{
+	if (!ActiveStressShake.IsValid())
+	{
+		ActiveStressShake.Reset();
+		return;
+	}
+
+	if (APlayerController* PC = GetOwnerPlayerController())
+	{
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StopCameraShake(ActiveStressShake.Get(), bImmediately);
 		}
 	}
+	ActiveStressShake.Reset();
 }
 
 void UTacticalComponent::CheatToggleDebugVisuals()
