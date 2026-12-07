@@ -72,7 +72,8 @@ void AHidingSpot::Interact_Implementation(AActor* Caller)
 			RootPrim->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
 		}
 
-		// camera transaction to hide
+		// camera transaction to hide (remember what was rendering, see SavedViewTarget)
+		SavedViewTarget = PC->GetViewTarget();
 		PC->SetViewTargetWithBlend(this, CameraBlendTime, VTBlend_Cubic);
 
 		OnPlayerEnteredHiding();
@@ -107,8 +108,10 @@ void AHidingSpot::Interact_Implementation(AActor* Caller)
 			StimuliSource->RegisterForSense(UAISense_Sight::StaticClass());
 		}
 
-		// camera to player
-		PC->SetViewTargetWithBlend(Caller, CameraBlendTime, VTBlend_Cubic);
+		// camera back to whatever was active before hiding (fallback: the player pawn)
+		AActor* ReturnViewTarget = SavedViewTarget.IsValid() ? SavedViewTarget.Get() : Caller;
+		SavedViewTarget.Reset();
+		PC->SetViewTargetWithBlend(ReturnViewTarget, CameraBlendTime, VTBlend_Cubic);
 
 		OnPlayerExitedHiding();
 	}

@@ -2,6 +2,7 @@
 #include "StateAIController.h"
 #include "BiometricsComponent.h"
 #include "HealthComponent.h"
+#include "TacticalComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISenseConfig_Hearing.h"
@@ -341,6 +342,12 @@ void AStateAIController::PerformCombatAttack()
 	if (DistToPlayer <= (AttackRange + 120.0f) && LineOfSightTo(TargetPlayer))
 	{
 		BioComp->IncreaseBPM(AttackBPMPenalty);
+
+		// Camera feedback on the victim: hit shake (Tier 1 #4).
+		if (UTacticalComponent* VictimTactical = TargetPlayer->FindComponentByClass<UTacticalComponent>())
+		{
+			VictimTactical->TriggerHitShake();
+		}
 
 		TriggerPawnCombatEvent(FName("OnPerformAttack"));
 

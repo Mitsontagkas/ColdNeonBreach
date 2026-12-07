@@ -9,6 +9,8 @@
 
 class UBiometricsComponent;
 class AEMPDecoy;
+class UCameraShakeBase;
+class APlayerController;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnInteractionPromptChangedSignature, bool, bCanInteract, FText, PromptText);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEMPCountChangedSignature, int32, NewEMPCount);
@@ -27,6 +29,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY()
 	UBiometricsComponent* BiometricsComp = nullptr;
@@ -135,24 +138,52 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Tactical|Combat")
 	void SetAiming(bool bNewAiming);
 
-	// --- CAMERA SUBSYSTEM (5-6/8 RUBRIC: ADS ZOOM & CAMERA SHAKE) ---
+	// --- CAMERA SUBSYSTEM (ADS & CAMERA SHAKE) ---
+	// ADS zoom + shoulder offset come from the GASP GameplayCameras Aim rigs (CameraRig_*_Aim).
+	// SandboxCharacter_Mover binds OnAimStateChanged -> PlayerInputState.WantsToAim, so the
+	// CameraDirector switches to the Aim rig only when SetAiming() allows it.
+
+	/** Weapon fire shake (one-shot, e.g. CS_CN_WeaponFire). Played by FireWeapon(). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float DefaultFOV = 90.0f;
+	TSubclassOf<UCameraShakeBase> CombatCameraShakeClass;
 
+	/** Shake played when an enemy attack lands on the player (one-shot, e.g. CS_CN_Hit). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float AimDownSightsFOV = 65.0f;
+	TSubclassOf<UCameraShakeBase> HitCameraShakeClass;
 
+	/** Looping stress shake (Duration 0 = infinite, e.g. CS_CN_Stress). Its ShakeScale follows the BPM. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float AimInterpSpeed = 12.0f;
+	TSubclassOf<UCameraShakeBase> StressCameraShakeClass;
 
-	float CurrentCameraFOV = 90.0f;
-	float TraumaShakeIntensity = 0.0f;
+	/** BPM at which the stress shake starts (scale 0). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera", meta = (ClampMin = 0))
+	float StressShakeStartBPM = 140.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	TSubclassOf<class UCameraShakeBase> CombatCameraShakeClass;
+	/** BPM at which the stress shake reaches StressShakeMaxScale. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera", meta = (ClampMin = 0))
+	float StressShakeFullBPM = 180.0f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera", meta = (ClampMin = 0))
+	float StressShakeMaxScale = 1.0f;
+
+	/** Plays CombatCameraShakeClass on the owning player's camera. */
 	UFUNCTION(BlueprintCallable, Category = "Tactical|Camera")
 	void TriggerCameraShake(float Intensity = 1.0f);
+
+	/** Plays HitCameraShakeClass on the owning player's camera. Called by enemies when an attack lands. */
+	UFUNCTION(BlueprintCallable, Category = "Tactical|Camera")
+	void TriggerHitShake(float Intensity = 1.0f);
+
+private:
+	/** Running instance of StressCameraShakeClass (null while BPM is below StressShakeStartBPM). */
+	TWeakObjectPtr<UCameraShakeBase> ActiveStressShake;
+
+	APlayerController* GetOwnerPlayerController() const;
+	void UpdateStressShake();
+	void StopStressShake(bool bImmediately);
+	void PlayOneShotShake(TSubclassOf<UCameraShakeBase> ShakeClass, float Scale) const;
+
+public:
 
 	
 	UFUNCTION(BlueprintCallable, Category = "Tactical|DebugCheats")
