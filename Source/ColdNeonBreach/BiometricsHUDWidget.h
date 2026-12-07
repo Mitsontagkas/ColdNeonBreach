@@ -7,92 +7,96 @@
 #include "CNMessageSubsystem.h"
 #include "BiometricsHUDWidget.generated.h"
 
-class UTextBlock;
-class UImage;
-class UWidget;
-class UButton;
 class UBiometricsComponent;
 class UTacticalComponent;
 
+/**
+ * Thin C++ bridge for the player HUD (WBP_BiometricsHUD).
+ *
+ * C++ owns only the fragile part: finding the player's UBiometricsComponent / UTacticalComponent and
+ * the UCNMessageSubsystem, binding/unbinding their delegates, and retrying until the pawn exists.
+ * It has NO widget references (no BindWidget) and does no formatting, colouring or visibility work.
+ *
+ * Every gameplay change is forwarded to a BlueprintImplementableEvent. The Widget Blueprint decides
+ * which widgets exist, how values are formatted and how they animate, so designers can restyle the
+ * HUD without touching code.
+ */
 UCLASS()
 class COLDNEONBREACH_API UBiometricsHUDWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	/** Restores Game Only input, hides the cursor and reloads the current level (blackout Restart button). */
+	UFUNCTION(BlueprintCallable, Category = "HUD|Actions")
+	void RestartCurrentLevel();
+
+	/** True once both player components and the message subsystem are bound. */
+	UFUNCTION(BlueprintPure, Category = "HUD|References")
+	bool IsFullyBound() const;
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
-	UPROPERTY(BlueprintReadOnly, Category = "HUD|References")
-	UBiometricsComponent* PlayerBiometrics = nullptr;
+	// ---------------------------------------------------------------------------------------------
+	// References (read-only for the Widget Blueprint, e.g. for extra queries)
+	// ---------------------------------------------------------------------------------------------
 
-	UPROPERTY(BlueprintReadOnly, Category = "HUD|References")
-	UTacticalComponent* PlayerTactical = nullptr;
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UBiometricsComponent> PlayerBiometrics = nullptr;
 
-	void TryBindToPlayerComponents();
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UTacticalComponent> PlayerTactical = nullptr;
 
-	/** Gameplay message routing (Tier 1 #5). */
-	UPROPERTY(Transient)
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNMessageSubsystem> MessageSubsystem = nullptr;
 
-	FTimerHandle NotificationHideTimer;
+	/** How often (seconds) to retry binding while the pawn/components are not available yet. */
+	UPROPERTY(EditDefaultsOnly, Category = "HUD|Binding", meta = (ClampMin = "0.05"))
+	float BindRetryInterval = 0.25f;
 
-	void TryBindToMessageSubsystem();
-	void HideNotification();
+	// ---------------------------------------------------------------------------------------------
+	// Blueprint events: implement these in WBP_BiometricsHUD (Event Graph -> Add Event)
+	// ---------------------------------------------------------------------------------------------
 
-	/** Text colour per severity (editable in the WBP Class Defaults). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
-	FLinearColor InfoColor = FLinearColor(0.0f, 0.85f, 1.0f, 1.0f);
+	/** Heart rate changed. Also fired once right after binding with the current value. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On BPM Updated"))
+	void BP_OnBPMUpdated(float BPM, bool bExhausted, bool bCalibrating, bool bHoldingBreath);
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
-	FLinearColor SuccessColor = FLinearColor(0.15f, 1.0f, 0.35f, 1.0f);
+	/** Ammo changed. Also fired once right after binding. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Ammo Updated"))
+	void BP_OnAmmoUpdated(int32 CurrentAmmo, int32 MaxAmmo);
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
-	FLinearColor WarningColor = FLinearColor(1.0f, 0.65f, 0.1f, 1.0f);
+	/** EMP chip count changed. Also fired once right after binding. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On EMP Updated"))
+	void BP_OnEMPUpdated(int32 EMPChips);
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
-	FLinearColor AlertColor = FLinearColor(1.0f, 0.15f, 0.15f, 1.0f);
+	/** Focused interactable changed. Fired once with bCanInteract = false right after binding. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Interaction Prompt Changed"))
+	void BP_OnInteractionPromptChanged(bool bCanInteract, const FText& PromptText);
 
-	/** Optional UMG hook: play a fade/slide animation here. Called after Txt_Notification is updated. */
-	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Notifications", meta = (DisplayName = "On HUD Message"))
+	/** Hacking minigame started / advanced / ended. Fired once with bIsActive = false right after binding. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Hack Minigame Updated"))
+	void BP_OnHackMinigameUpdated(bool bIsActive, const FText& ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex);
+
+	/** Player passed out (BPM too high). Show the blackout panel and switch to UI input here. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Player Passed Out"))
+	void BP_OnPlayerPassedOut();
+
+	/** Player-facing gameplay message from UCNMessageSubsystem (doors, hacks, ammo, AI alerts). */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On HUD Message"))
 	void BP_OnHUDMessage(const FText& Message, ECNMessageSeverity Severity, float Duration);
 
-public:
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_BPM;
+private:
+	FTimerHandle BindRetryTimer;
 
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_Ammo;
+	void TryBind();
+	void TryBindToPlayerComponents();
+	void TryBindToMessageSubsystem();
+	void UnbindAll();
 
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_EMP;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_InteractionPrompt;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UImage* Img_StressVignette;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UWidget* Panel_HackMinigame;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_HackTitle;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_HackSequence;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UWidget* Panel_Blackout;
-
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UButton* Btn_Restart;
-
-	/** Single-line gameplay notification (door/hack/ammo/AI alert feedback). */
-	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
-	UTextBlock* Txt_Notification;
-
+	// Delegate handlers (UFUNCTION so AddDynamic can bind them). They only forward to the BP events.
 	UFUNCTION()
 	void HandleBPMChanged(float NewBPM, bool bExhausted);
 
@@ -110,9 +114,6 @@ public:
 
 	UFUNCTION()
 	void HandleHackMinigameUpdated(bool bIsActive, FText ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex);
-
-	UFUNCTION()
-	void HandleRestartClicked();
 
 	UFUNCTION()
 	void HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration);

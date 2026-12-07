@@ -21,9 +21,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnCNHUDMessageSignature, FText, 
 /**
  * Single routing point for gameplay feedback (Tier 1 #5).
  *
- *  - PostHUDMessage: player-facing text. Broadcast to the HUD widget (UBiometricsHUDWidget binds
- *    to OnHUDMessage) and echoed to LogColdNeonBreach. Senders (doors, terminals, AI, pickups) never
- *    need to know about the player or the widget.
+ *  - PostHUDMessage: player-facing text. Broadcast to the HUD (UBiometricsHUDWidget binds to
+ *    OnHUDMessage and forwards it to the "On HUD Message" Blueprint event in WBP_BiometricsHUD) and
+ *    echoed to LogColdNeonBreach. Senders (doors, terminals, AI, pickups) never need to know about
+ *    the player or the widget.
  *  - PostDebugMessage: developer-only on-screen text. Compiled out in Shipping and only shown
  *    while debug visuals are enabled (cheat toggle), or when bAlwaysShow is set (cheat feedback).
  *    Callers still write their own UE_LOG with the right category.

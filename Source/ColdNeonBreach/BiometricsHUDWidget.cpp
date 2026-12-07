@@ -4,114 +4,62 @@
 #include "BiometricsHUDWidget.h"
 #include "BiometricsComponent.h"
 #include "TacticalComponent.h"
-#include "Components/TextBlock.h"
-#include "Components/Image.h"
-#include "Components/Button.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
-#include "Styling/SlateColor.h"
 #include "TimerManager.h"
 
 void UBiometricsHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	if (Panel_Blackout) Panel_Blackout->SetVisibility(ESlateVisibility::Hidden);
-	if (Panel_HackMinigame) Panel_HackMinigame->SetVisibility(ESlateVisibility::Hidden);
-	if (Txt_InteractionPrompt) Txt_InteractionPrompt->SetVisibility(ESlateVisibility::Hidden);
-	if (Img_StressVignette) Img_StressVignette->SetRenderOpacity(0.0f);
-	if (Txt_Notification) Txt_Notification->SetVisibility(ESlateVisibility::Hidden);
+	TryBind();
 
-	if (Btn_Restart)
+	// The pawn or its components may not exist yet (e.g. widget created before possession).
+	// Retry on a light timer instead of ticking the whole widget every frame.
+	if (!IsFullyBound())
 	{
-		Btn_Restart->OnClicked.RemoveDynamic(this, &UBiometricsHUDWidget::HandleRestartClicked);
-		Btn_Restart->OnClicked.AddDynamic(this, &UBiometricsHUDWidget::HandleRestartClicked);
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(BindRetryTimer, this, &UBiometricsHUDWidget::TryBind, BindRetryInterval, true);
+		}
 	}
-
-	TryBindToPlayerComponents();
-	TryBindToMessageSubsystem();
 }
 
 void UBiometricsHUDWidget::NativeDestruct()
 {
-	if (MessageSubsystem)
-	{
-		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
-		MessageSubsystem = nullptr;
-	}
-
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(NotificationHideTimer);
+		World->GetTimerManager().ClearTimer(BindRetryTimer);
 	}
+
+	UnbindAll();
 
 	Super::NativeDestruct();
 }
 
-void UBiometricsHUDWidget::TryBindToMessageSubsystem()
+bool UBiometricsHUDWidget::IsFullyBound() const
 {
-	if (MessageSubsystem) return;
-
-	MessageSubsystem = UCNMessageSubsystem::Get(this);
-	if (MessageSubsystem)
-	{
-		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
-		MessageSubsystem->OnHUDMessage.AddDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
-	}
+	return PlayerBiometrics && PlayerTactical && MessageSubsystem;
 }
 
-void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration)
+void UBiometricsHUDWidget::TryBind()
 {
-	if (Txt_Notification)
+	TryBindToPlayerComponents();
+	TryBindToMessageSubsystem();
+
+	if (IsFullyBound())
 	{
-		FLinearColor Color = InfoColor;
-		switch (Severity)
-		{
-		case ECNMessageSeverity::Success: Color = SuccessColor; break;
-		case ECNMessageSeverity::Warning: Color = WarningColor; break;
-		case ECNMessageSeverity::Alert:   Color = AlertColor;   break;
-		default: break;
-		}
-
-		Txt_Notification->SetText(Message);
-		Txt_Notification->SetColorAndOpacity(FSlateColor(Color));
-		Txt_Notification->SetVisibility(ESlateVisibility::HitTestInvisible);
-
-		// Newest message wins: restart the hide timer.
 		if (UWorld* World = GetWorld())
 		{
-			World->GetTimerManager().SetTimer(NotificationHideTimer, this, &UBiometricsHUDWidget::HideNotification, Duration, false);
+			World->GetTimerManager().ClearTimer(BindRetryTimer);
 		}
-	}
-
-	BP_OnHUDMessage(Message, Severity, Duration);
-}
-
-void UBiometricsHUDWidget::HideNotification()
-{
-	if (Txt_Notification)
-	{
-		Txt_Notification->SetVisibility(ESlateVisibility::Hidden);
-	}
-}
-
-void UBiometricsHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
-{
-	Super::NativeTick(MyGeometry, InDeltaTime);
-
-	if (!PlayerBiometrics || !PlayerTactical)
-	{
-		TryBindToPlayerComponents();
-	}
-
-	if (!MessageSubsystem)
-	{
-		TryBindToMessageSubsystem();
 	}
 }
 
 void UBiometricsHUDWidget::TryBindToPlayerComponents()
 {
+	if (PlayerBiometrics && PlayerTactical) return;
+
 	APawn* PlayerPawn = GetOwningPlayerPawn();
 	if (!PlayerPawn)
 	{
@@ -124,12 +72,10 @@ void UBiometricsHUDWidget::TryBindToPlayerComponents()
 		PlayerBiometrics = PlayerPawn->FindComponentByClass<UBiometricsComponent>();
 		if (PlayerBiometrics)
 		{
-			PlayerBiometrics->OnBPMChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleBPMChanged);
-			PlayerBiometrics->OnBPMChanged.AddDynamic(this, &UBiometricsHUDWidget::HandleBPMChanged);
+			PlayerBiometrics->OnBPMChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleBPMChanged);
+			PlayerBiometrics->OnPlayerPassedOut.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandlePlayerPassedOut);
 
-			PlayerBiometrics->OnPlayerPassedOut.RemoveDynamic(this, &UBiometricsHUDWidget::HandlePlayerPassedOut);
-			PlayerBiometrics->OnPlayerPassedOut.AddDynamic(this, &UBiometricsHUDWidget::HandlePlayerPassedOut);
-
+			// Push the current state so the Blueprint can initialise its widgets.
 			HandleBPMChanged(PlayerBiometrics->CurrentBPM, PlayerBiometrics->bIsExhausted);
 		}
 	}
@@ -139,146 +85,102 @@ void UBiometricsHUDWidget::TryBindToPlayerComponents()
 		PlayerTactical = PlayerPawn->FindComponentByClass<UTacticalComponent>();
 		if (PlayerTactical)
 		{
-			PlayerTactical->OnInteractionPromptChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleInteractionPromptChanged);
-			PlayerTactical->OnInteractionPromptChanged.AddDynamic(this, &UBiometricsHUDWidget::HandleInteractionPromptChanged);
+			PlayerTactical->OnInteractionPromptChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleInteractionPromptChanged);
+			PlayerTactical->OnAmmoChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
+			PlayerTactical->OnEMPCountChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
+			PlayerTactical->OnHackMinigameUpdated.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
 
-			PlayerTactical->OnAmmoChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
-			PlayerTactical->OnAmmoChanged.AddDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
-
-			PlayerTactical->OnEMPCountChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
-			PlayerTactical->OnEMPCountChanged.AddDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
-
-			PlayerTactical->OnHackMinigameUpdated.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
-			PlayerTactical->OnHackMinigameUpdated.AddDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
-
+			// Push the current/default state so the Blueprint can initialise its widgets.
 			HandleAmmoChanged(PlayerTactical->CurrentAmmo, PlayerTactical->MaxAmmo);
 			HandleEMPCountChanged(PlayerTactical->EMPChips);
+			HandleInteractionPromptChanged(false, FText::GetEmpty());
+			HandleHackMinigameUpdated(false, FText::GetEmpty(), TArray<int32>(), 0);
 		}
 	}
 }
 
+void UBiometricsHUDWidget::TryBindToMessageSubsystem()
+{
+	if (MessageSubsystem) return;
+
+	MessageSubsystem = UCNMessageSubsystem::Get(this);
+	if (MessageSubsystem)
+	{
+		MessageSubsystem->OnHUDMessage.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
+	}
+}
+
+void UBiometricsHUDWidget::UnbindAll()
+{
+	if (IsValid(PlayerBiometrics))
+	{
+		PlayerBiometrics->OnBPMChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleBPMChanged);
+		PlayerBiometrics->OnPlayerPassedOut.RemoveDynamic(this, &UBiometricsHUDWidget::HandlePlayerPassedOut);
+	}
+	PlayerBiometrics = nullptr;
+
+	if (IsValid(PlayerTactical))
+	{
+		PlayerTactical->OnInteractionPromptChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleInteractionPromptChanged);
+		PlayerTactical->OnAmmoChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
+		PlayerTactical->OnEMPCountChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
+		PlayerTactical->OnHackMinigameUpdated.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
+	}
+	PlayerTactical = nullptr;
+
+	if (IsValid(MessageSubsystem))
+	{
+		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
+	}
+	MessageSubsystem = nullptr;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Delegate handlers: forward only, no presentation logic here.
+// -------------------------------------------------------------------------------------------------
+
 void UBiometricsHUDWidget::HandleBPMChanged(float NewBPM, bool bExhausted)
 {
-	if (Txt_BPM)
-	{
-		const int32 RoundedBPM = FMath::RoundToInt(NewBPM);
-
-		FString StateStr = TEXT(" [STABLE]");
-		FLinearColor TargetColor = FLinearColor(0.0f, 0.85f, 1.0f, 1.0f);
-
-		if (bExhausted)
-		{
-			StateStr = TEXT(" [EXHAUSTED]");
-			TargetColor = FLinearColor(1.0f, 0.15f, 0.15f, 1.0f);
-		}
-		else if (PlayerBiometrics && PlayerBiometrics->bIsCalibrating)
-		{
-			StateStr = TEXT(" [CALIBRATING...]");
-			TargetColor = FLinearColor(0.15f, 1.0f, 0.35f, 1.0f);
-		}
-		else if (PlayerBiometrics && PlayerBiometrics->bIsHoldingBreath)
-		{
-			StateStr = TEXT(" [HOLDING BREATH]");
-			TargetColor = FLinearColor(1.0f, 0.85f, 0.1f, 1.0f);
-		}
-
-		Txt_BPM->SetText(FText::FromString(FString::Printf(TEXT("%d BPM%s"), RoundedBPM, *StateStr)));
-		Txt_BPM->SetColorAndOpacity(FSlateColor(TargetColor));
-	}
-
-	if (Img_StressVignette)
-	{
-		const float VignetteAlpha = FMath::GetMappedRangeValueClamped(FVector2D(110.0f, 180.0f), FVector2D(0.0f, 0.65f), NewBPM);
-		Img_StressVignette->SetRenderOpacity(VignetteAlpha);
-	}
+	const bool bCalibrating = PlayerBiometrics && PlayerBiometrics->bIsCalibrating;
+	const bool bHoldingBreath = PlayerBiometrics && PlayerBiometrics->bIsHoldingBreath;
+	BP_OnBPMUpdated(NewBPM, bExhausted, bCalibrating, bHoldingBreath);
 }
 
 void UBiometricsHUDWidget::HandlePlayerPassedOut()
 {
-	if (Panel_Blackout)
-	{
-		Panel_Blackout->SetVisibility(ESlateVisibility::Visible);
-	}
-
-	if (APlayerController* PC = GetOwningPlayer())
-	{
-		PC->bShowMouseCursor = true;
-		FInputModeUIOnly InputMode;
-		PC->SetInputMode(InputMode);
-	}
+	BP_OnPlayerPassedOut();
 }
 
 void UBiometricsHUDWidget::HandleInteractionPromptChanged(bool bCanInteract, FText PromptText)
 {
-	if (!Txt_InteractionPrompt) return;
-
-	if (bCanInteract)
-	{
-		Txt_InteractionPrompt->SetText(PromptText);
-		Txt_InteractionPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
-	}
-	else
-	{
-		Txt_InteractionPrompt->SetVisibility(ESlateVisibility::Hidden);
-	}
+	BP_OnInteractionPromptChanged(bCanInteract, PromptText);
 }
 
 void UBiometricsHUDWidget::HandleAmmoChanged(int32 CurrentAmmo, int32 MaxAmmo)
 {
-	if (Txt_Ammo)
-	{
-		Txt_Ammo->SetText(FText::FromString(FString::Printf(TEXT("AMMO: %d / %d"), CurrentAmmo, MaxAmmo)));
-	}
+	BP_OnAmmoUpdated(CurrentAmmo, MaxAmmo);
 }
 
 void UBiometricsHUDWidget::HandleEMPCountChanged(int32 NewEMPCount)
 {
-	if (Txt_EMP)
-	{
-		Txt_EMP->SetText(FText::FromString(FString::Printf(TEXT("EMP CHIPS: %d"), NewEMPCount)));
-	}
+	BP_OnEMPUpdated(NewEMPCount);
 }
 
 void UBiometricsHUDWidget::HandleHackMinigameUpdated(bool bIsActive, FText ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex)
 {
-	if (!Panel_HackMinigame) return;
-
-	if (!bIsActive)
-	{
-		Panel_HackMinigame->SetVisibility(ESlateVisibility::Hidden);
-		return;
-	}
-
-	Panel_HackMinigame->SetVisibility(ESlateVisibility::HitTestInvisible);
-
-	if (Txt_HackTitle)
-	{
-		Txt_HackTitle->SetText(ProtocolTitle);
-	}
-
-	if (Txt_HackSequence)
-	{
-		FString SeqString;
-		for (int32 i = 0; i < TargetSequence.Num(); ++i)
-		{
-			if (i < CurrentStepIndex)
-			{
-				SeqString += TEXT("[OK] ");
-			}
-			else if (i == CurrentStepIndex)
-			{
-				SeqString += FString::Printf(TEXT(">>[%d]<< "), TargetSequence[i]);
-			}
-			else
-			{
-				SeqString += FString::Printf(TEXT("[%d] "), TargetSequence[i]);
-			}
-		}
-		Txt_HackSequence->SetText(FText::FromString(SeqString));
-	}
+	BP_OnHackMinigameUpdated(bIsActive, ProtocolTitle, TargetSequence, CurrentStepIndex);
 }
 
-void UBiometricsHUDWidget::HandleRestartClicked()
+void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration)
+{
+	BP_OnHUDMessage(Message, Severity, Duration);
+}
+
+// -------------------------------------------------------------------------------------------------
+// Actions
+// -------------------------------------------------------------------------------------------------
+
+void UBiometricsHUDWidget::RestartCurrentLevel()
 {
 	if (APlayerController* PC = GetOwningPlayer())
 	{
@@ -290,4 +192,3 @@ void UBiometricsHUDWidget::HandleRestartClicked()
 	const FString LevelName = UGameplayStatics::GetCurrentLevelName(GetWorld(), true);
 	UGameplayStatics::OpenLevel(GetWorld(), FName(*LevelName));
 }
-
