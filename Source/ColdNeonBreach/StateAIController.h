@@ -10,6 +10,8 @@
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
 class UAISenseConfig_Hearing;
+class UBiometricsComponent;
+class UHealthComponent;
 
 UENUM(BlueprintType)
 enum class EEnemyArchetype : uint8
@@ -30,6 +32,8 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaTime) override;
 public:
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
@@ -104,4 +108,24 @@ public:
 	void TriggerDroneScanner(bool bEnable);
 	void TriggerPawnCombatEvent(FName EventName);
 	bool IsPawnIncapacitated() const;
+
+	// --- Safety: death / stun / danger-zone bookkeeping ---
+	UFUNCTION()
+	void HandlePawnDied(AActor* Killer);
+
+	UFUNCTION()
+	void HandlePawnStunChanged(bool bIsStunned);
+
+	// Adds this controller as a danger source on the target (once). Releases any previous target first.
+	void SetDangerContribution(UBiometricsComponent* TargetBio);
+	// Removes only this controller's own danger contribution.
+	void ReleaseDangerContribution();
+	// Drops target, focus, movement and all FSM timers. Used on death, stun and unpossess.
+	void ResetCombatState();
+
+	void BindToPawnHealth(APawn* InPawn);
+	void UnbindFromPawnHealth();
+
+	TWeakObjectPtr<UBiometricsComponent> DangerTargetBio;
+	TWeakObjectPtr<UHealthComponent> BoundHealthComp;
 };

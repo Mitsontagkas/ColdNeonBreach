@@ -100,9 +100,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Biometrics|Actions")
 	void StopHoldingBreath();
 
+	// Legacy/Blueprint entry point. Registers this component itself as one danger source,
+	// so it can never clear the danger contributed by AI controllers.
 	UFUNCTION(BlueprintCallable, Category = "Biometrics|Actions")
 	void SetInDangerZone(bool bInDanger);
 
+	// Danger zone is derived from the set of sources (AI controllers) currently engaging the player.
+	// Adding/removing the same source twice is harmless; destroyed sources are pruned automatically.
+	void AddDangerSource(UObject* Source);
+	void RemoveDangerSource(UObject* Source);
+
 	UFUNCTION(BlueprintCallable, Category = "Biometrics|Actions")
 	void PassOut();
+
+private:
+	// Weak so a destroyed AI can never keep the player stuck in the danger zone.
+	TArray<TWeakObjectPtr<UObject>> DangerSources;
+
+	void RefreshDangerZone();
 };

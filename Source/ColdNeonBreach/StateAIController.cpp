@@ -78,7 +78,125 @@ void AStateAIController::OnPossess(APawn* InPawn)
 		}
 	}
 
+	// Safety: react to our own pawn dying / being EMP-stunned (clears timers, danger contribution, target).
+	BindToPawnHealth(InPawn);
+	SetActorTickEnabled(true);
+
 	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+}
+
+void AStateAIController::OnUnPossess()
+{
+	// Pawn is still valid here, so movement/focus/scanner can be stopped cleanly before Super clears it.
+	ResetCombatState();
+	UnbindFromPawnHealth();
+
+	Super::OnUnPossess();
+}
+
+void AStateAIController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Never leave the player in the danger zone because this controller was destroyed or the level unloaded.
+	ReleaseDangerContribution();
+	UnbindFromPawnHealth();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AStateAIController::BindToPawnHealth(APawn* InPawn)
+{
+	UnbindFromPawnHealth();
+	if (!InPawn) return;
+
+	if (UHealthComponent* HealthComp = InPawn->FindComponentByClass<UHealthComponent>())
+	{
+		HealthComp->OnEntityDied.AddUniqueDynamic(this, &AStateAIController::HandlePawnDied);
+		HealthComp->OnEMPStunChanged.AddUniqueDynamic(this, &AStateAIController::HandlePawnStunChanged);
+		BoundHealthComp = HealthComp;
+	}
+}
+
+void AStateAIController::UnbindFromPawnHealth()
+{
+	if (UHealthComponent* HealthComp = BoundHealthComp.Get())
+	{
+		HealthComp->OnEntityDied.RemoveDynamic(this, &AStateAIController::HandlePawnDied);
+		HealthComp->OnEMPStunChanged.RemoveDynamic(this, &AStateAIController::HandlePawnStunChanged);
+	}
+	BoundHealthComp.Reset();
+}
+
+void AStateAIController::SetDangerContribution(UBiometricsComponent* TargetBio)
+{
+	if (DangerTargetBio.Get() != TargetBio)
+	{
+		ReleaseDangerContribution();
+	}
+
+	if (TargetBio)
+	{
+		// AddDangerSource is idempotent, so repeated sight events do not stack.
+		TargetBio->AddDangerSource(this);
+		DangerTargetBio = TargetBio;
+	}
+}
+
+void AStateAIController::ReleaseDangerContribution()
+{
+	if (UBiometricsComponent* TargetBio = DangerTargetBio.Get())
+	{
+		TargetBio->RemoveDangerSource(this);
+	}
+	DangerTargetBio.Reset();
+}
+
+void AStateAIController::ResetCombatState()
+{
+	ReleaseDangerContribution();
+
+	TargetPlayer = nullptr;
+	bIsInvestigating = false;
+	ClearFocus(EAIFocusPriority::Gameplay);
+
+	// StopMovement can synchronously fire OnMoveCompleted, which may schedule a patrol timer,
+	// so timers are cleared after it.
+	StopMovement();
+	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
+	GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
+
+	TriggerDroneScanner(false);
+}
+
+void AStateAIController::HandlePawnDied(AActor* Killer)
+{
+	ResetCombatState();
+	GetWorldTimerManager().ClearAllTimersForObject(this);
+
+	// No debug cone drawn on the ragdoll.
+	SetActorTickEnabled(false);
+}
+
+void AStateAIController::HandlePawnStunChanged(bool bIsStunned)
+{
+	if (bIsStunned)
+	{
+		// EMP "reboots" the unit: drop target and danger contribution while it is down.
+		ResetCombatState();
+		return;
+	}
+
+	if (IsPawnIncapacitated()) return; // died while stunned
+
+	// Perception only fires on change. Forget everything so a player still in view is re-detected
+	// as a fresh sight event and the normal engage path (incl. attack timer) runs again.
+	if (AIPerceptionComp)
+	{
+		AIPerceptionComp->ForgetAll();
+	}
+
+	// Short delay: HealthComponent restores MOVE_Walking right after this broadcast.
+	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 0.2f, false);
 }
 
 void AStateAIController::Tick(float DeltaTime)
@@ -195,7 +313,7 @@ void AStateAIController::ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& 
 
 void AStateAIController::PerformCombatAttack()
 {
-	if (IsPawnIncapacitated() || !TargetPlayer)
+	if (IsPawnIncapacitated() || !IsValid(TargetPlayer))
 	{
 		GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
 		return;
@@ -205,9 +323,16 @@ void AStateAIController::PerformCombatAttack()
 	if (!MyPawn) return;
 
 	UBiometricsComponent* BioComp = TargetPlayer->FindComponentByClass<UBiometricsComponent>();
-	if (!BioComp || BioComp->bIsHiding || BioComp->bHasPassedOut)
+	if (!BioComp)
 	{
 		GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
+		return;
+	}
+
+	// Target temporarily untouchable: skip this attack but keep the timer running,
+	// so attacks resume once the player leaves hiding. The timer is cleared when the target is lost.
+	if (BioComp->bIsHiding || BioComp->bHasPassedOut)
+	{
 		return;
 	}
 
@@ -273,7 +398,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 					if (TargetPlayer == Actor)
 					{
 						TargetPlayer = nullptr;
-						BioComp->SetInDangerZone(false);
+						ReleaseDangerContribution();
 						GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
 						StopMovement();
 						MoveToRandomWaypoint();
@@ -281,9 +406,9 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 					return;
 				}
 
-				if (!IsTargetInVisionCone(Actor)) return;
-
-				BioComp->SetInDangerZone(true);
+				// Sight config already applies PeripheralVisionAngleDegrees. A second cone check here
+				// dropped detections that perception never re-fired (it only reports changes).
+				SetDangerContribution(BioComp);
 				TargetPlayer = Actor;
 				bIsInvestigating = false;
 
@@ -306,10 +431,10 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 			}
 			else
 			{
-				BioComp->SetInDangerZone(false);
-
 				if (TargetPlayer == Actor)
 				{
+					// Only remove this AI's own contribution; other AIs may still be engaging.
+					ReleaseDangerContribution();
 					TargetPlayer = nullptr;
 					bIsInvestigating = true;
 
@@ -333,9 +458,9 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 void AStateAIController::MoveToRandomWaypoint()
 {
+	// Dead: stop for good. Stunned: HandlePawnStunChanged(false) restarts the patrol.
 	if (IsPawnIncapacitated())
 	{
-		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
 		return;
 	}
 

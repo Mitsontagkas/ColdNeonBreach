@@ -184,7 +184,36 @@ void UBiometricsComponent::StopHoldingBreath()
 
 void UBiometricsComponent::SetInDangerZone(bool bInDanger)
 {
-	bIsInDangerZone = bInDanger;
+	if (bInDanger)
+	{
+		AddDangerSource(this);
+	}
+	else
+	{
+		RemoveDangerSource(this);
+	}
+}
+
+void UBiometricsComponent::AddDangerSource(UObject* Source)
+{
+	if (!Source) return;
+	DangerSources.AddUnique(TWeakObjectPtr<UObject>(Source));
+	RefreshDangerZone();
+}
+
+void UBiometricsComponent::RemoveDangerSource(UObject* Source)
+{
+	if (Source)
+	{
+		DangerSources.Remove(TWeakObjectPtr<UObject>(Source));
+	}
+	RefreshDangerZone();
+}
+
+void UBiometricsComponent::RefreshDangerZone()
+{
+	DangerSources.RemoveAll([](const TWeakObjectPtr<UObject>& Entry) { return !Entry.IsValid(); });
+	bIsInDangerZone = DangerSources.Num() > 0;
 }
 
 void UBiometricsComponent::PassOut()
