@@ -9,6 +9,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "TimerManager.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 UHealthComponent::UHealthComponent()
@@ -46,12 +48,13 @@ void UHealthComponent::ApplyTacticalDamage(float BaseDamage, FName HitBoneName, 
 	CurrentHealth = FMath::Clamp(CurrentHealth - FinalDamage, 0.0f, MaxHealth);
 	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, bIsCritical, HitBoneName);
 
-	if (GEngine)
 	{
 		const FColor MsgColor = bIsCritical ? FColor::Red : (bIsArmored && !bIsStunned ? FColor::Silver : FColor::Orange);
-		const FString HitType = bIsCritical ? TEXT("CRITICAL WEAK-SPOT HIT!") : (bIsArmored && !bIsStunned ? TEXT("ARMOR DEFLECTED!") : TEXT("BODY HIT"));
-		GEngine->AddOnScreenDebugMessage(-1, 2.5f, MsgColor,
-			FString::Printf(TEXT("%s [Bone: %s] -> -%.0f HP (Remaining: %.0f/%.0f)"), *HitType, *HitBoneName.ToString(), FinalDamage, CurrentHealth, MaxHealth));
+		const TCHAR* HitType = bIsCritical ? TEXT("CRITICAL WEAK-SPOT HIT") : (bIsArmored && !bIsStunned ? TEXT("ARMOR DEFLECTED") : TEXT("BODY HIT"));
+		const FString Msg = FString::Printf(TEXT("%s: %s [Bone: %s] -%.0f HP (%.0f/%.0f)"),
+			*GetNameSafe(GetOwner()), HitType, *HitBoneName.ToString(), FinalDamage, CurrentHealth, MaxHealth);
+		UE_LOG(LogCNCombat, Log, TEXT("%s"), *Msg);
+		UCNMessageSubsystem::SendDebug(this, Msg, MsgColor, 2.5f);
 	}
 
 	// deathcheck + auto Ragdoll Physics 
@@ -126,10 +129,10 @@ void UHealthComponent::ApplyEMPStun(float StunDuration)
 		}
 	}
 
-	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor::Cyan,
-			FString::Printf(TEXT("EMP OVERLOAD: %s IMMOBILIZED FOR %.1fs!"), *GetNameSafe(GetOwner()), StunDuration));
+		const FString Msg = FString::Printf(TEXT("EMP OVERLOAD: %s immobilized for %.1fs"), *GetNameSafe(GetOwner()), StunDuration);
+		UE_LOG(LogCNCombat, Log, TEXT("%s"), *Msg);
+		UCNMessageSubsystem::SendDebug(this, Msg, FColor::Cyan, 3.5f);
 	}
 
 	GetWorld()->GetTimerManager().SetTimer(StunTimerHandle, this, &UHealthComponent::EndEMPStun, StunDuration, false);
@@ -149,10 +152,10 @@ void UHealthComponent::EndEMPStun()
 		}
 	}
 
-	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor::Yellow,
-			FString::Printf(TEXT("%s REBOOTED FROM EMP!"), *GetNameSafe(GetOwner())));
+		const FString Msg = FString::Printf(TEXT("%s rebooted from EMP"), *GetNameSafe(GetOwner()));
+		UE_LOG(LogCNCombat, Log, TEXT("%s"), *Msg);
+		UCNMessageSubsystem::SendDebug(this, Msg, FColor::Yellow, 2.5f);
 	}
 }
 

@@ -10,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/SlateColor.h"
+#include "TimerManager.h"
 
 void UBiometricsHUDWidget::NativeConstruct()
 {
@@ -19,6 +20,7 @@ void UBiometricsHUDWidget::NativeConstruct()
 	if (Panel_HackMinigame) Panel_HackMinigame->SetVisibility(ESlateVisibility::Hidden);
 	if (Txt_InteractionPrompt) Txt_InteractionPrompt->SetVisibility(ESlateVisibility::Hidden);
 	if (Img_StressVignette) Img_StressVignette->SetRenderOpacity(0.0f);
+	if (Txt_Notification) Txt_Notification->SetVisibility(ESlateVisibility::Hidden);
 
 	if (Btn_Restart)
 	{
@@ -27,6 +29,70 @@ void UBiometricsHUDWidget::NativeConstruct()
 	}
 
 	TryBindToPlayerComponents();
+	TryBindToMessageSubsystem();
+}
+
+void UBiometricsHUDWidget::NativeDestruct()
+{
+	if (MessageSubsystem)
+	{
+		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
+		MessageSubsystem = nullptr;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(NotificationHideTimer);
+	}
+
+	Super::NativeDestruct();
+}
+
+void UBiometricsHUDWidget::TryBindToMessageSubsystem()
+{
+	if (MessageSubsystem) return;
+
+	MessageSubsystem = UCNMessageSubsystem::Get(this);
+	if (MessageSubsystem)
+	{
+		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
+		MessageSubsystem->OnHUDMessage.AddDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
+	}
+}
+
+void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration)
+{
+	if (Txt_Notification)
+	{
+		FLinearColor Color = InfoColor;
+		switch (Severity)
+		{
+		case ECNMessageSeverity::Success: Color = SuccessColor; break;
+		case ECNMessageSeverity::Warning: Color = WarningColor; break;
+		case ECNMessageSeverity::Alert:   Color = AlertColor;   break;
+		default: break;
+		}
+
+		Txt_Notification->SetText(Message);
+		Txt_Notification->SetColorAndOpacity(FSlateColor(Color));
+		Txt_Notification->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+		// Newest message wins: restart the hide timer.
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(NotificationHideTimer, this, &UBiometricsHUDWidget::HideNotification, Duration, false);
+		}
+	}
+
+	BP_OnHUDMessage(Message, Severity, Duration);
+}
+
+void UBiometricsHUDWidget::HideNotification()
+{
+	if (Txt_Notification)
+	{
+		Txt_Notification->SetVisibility(ESlateVisibility::Hidden);
+	}
 }
 
 void UBiometricsHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -36,6 +102,11 @@ void UBiometricsHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	if (!PlayerBiometrics || !PlayerTactical)
 	{
 		TryBindToPlayerComponents();
+	}
+
+	if (!MessageSubsystem)
+	{
+		TryBindToMessageSubsystem();
 	}
 }
 

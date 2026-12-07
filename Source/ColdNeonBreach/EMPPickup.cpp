@@ -2,6 +2,10 @@
 #include "TacticalComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
+
+#define LOCTEXT_NAMESPACE "ColdNeonGadgets"
 
 AEMPPickup::AEMPPickup()
 {
@@ -20,11 +24,10 @@ void AEMPPickup::Interact_Implementation(AActor* Caller)
 	{
 		TacticalComp->AddEMPChip(ChipAmount);
 
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Green,
-				FString::Printf(TEXT("EMP ADDED! Total EMPs: %d"), TacticalComp->EMPChips));
-		}
+		UE_LOG(LogCNGadgets, Log, TEXT("%s picked up %d EMP chip(s), total %d"), *GetNameSafe(Caller), ChipAmount, TacticalComp->EMPChips);
+		UCNMessageSubsystem::SendHUD(this,
+			FText::Format(LOCTEXT("EMPPickedUp", "EMP CHIP ACQUIRED (+{0}). TOTAL: {1}"), ChipAmount, TacticalComp->EMPChips),
+			ECNMessageSeverity::Success, 2.5f);
 
 		Destroy();
 	}
@@ -34,3 +37,5 @@ FText AEMPPickup::GetInteractionPrompt_Implementation() const
 {
 	return FText::FromString(TEXT("PICK UP EMP CHIP"));
 }
+
+#undef LOCTEXT_NAMESPACE

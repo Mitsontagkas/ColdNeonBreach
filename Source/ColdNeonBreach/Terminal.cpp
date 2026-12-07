@@ -6,6 +6,10 @@
 #include "TacticalComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
+
+#define LOCTEXT_NAMESPACE "ColdNeonHacking"
 
 ATerminal::ATerminal()
 {
@@ -52,11 +56,12 @@ void ATerminal::CompleteTerminalHack()
 
 	const FHackingProtocolRow Data = GetProtocolData();
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 5.0f, FColor::Green,
-			FString::Printf(TEXT("HACK SUCCESSFUL! LORE: %s"), *Data.LorePayload.ToString()));
-	}
+	UE_LOG(LogCNHacking, Log, TEXT("%s hacked (protocol '%s')"), *GetName(), *Data.ProtocolTitle.ToString());
+	UCNMessageSubsystem::SendHUD(this,
+		Data.LorePayload.IsEmpty()
+			? LOCTEXT("HackSuccess", "HACK SUCCESSFUL")
+			: FText::Format(LOCTEXT("HackSuccessLore", "HACK SUCCESSFUL // {0}"), Data.LorePayload),
+		ECNMessageSeverity::Success, 6.0f);
 
 	if (LinkedDoor)
 	{
@@ -75,3 +80,4 @@ FText ATerminal::GetInteractionPrompt_Implementation() const
 	return FText::FromString(TEXT("BREACH TERMINAL [E]"));
 }
 
+#undef LOCTEXT_NAMESPACE

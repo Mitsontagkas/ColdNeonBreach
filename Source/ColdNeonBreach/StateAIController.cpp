@@ -12,6 +12,10 @@
 #include "EngineUtils.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
+
+#define LOCTEXT_NAMESPACE "ColdNeonAI"
 
 AStateAIController::AStateAIController()
 {
@@ -204,7 +208,7 @@ void AStateAIController::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-#if !UE_BUILD_SHIPPING
+#if ENABLE_DRAW_DEBUG
 	if (bDrawDebugAI)
 	{
 		if (APawn* MyPawn = GetPawn())
@@ -284,19 +288,22 @@ void AStateAIController::BroadcastAlertToAllies(AActor* SpottedPlayer, const FVe
 					OtherAI->ReceiveAllyAlert(SpottedPlayer, TargetLocation);
 					AlliesAlerted++;
 
+#if ENABLE_DRAW_DEBUG
 					if (bDrawDebugAI)
 					{
 						DrawDebugLine(GetWorld(), MyPawn->GetActorLocation() + FVector(0, 0, 60), AllyPawn->GetActorLocation() + FVector(0, 0, 60), FColor::Magenta, false, 2.5f, 0, 2.5f);
 					}
+#endif
 				}
 			}
 		}
 	}
 
-	if (AlliesAlerted > 0 && GEngine)
+	if (AlliesAlerted > 0)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Magenta,
-			FString::Printf(TEXT("TACTICAL NET: %s broadcast player coordinates to %d nearby unit(s)!"), *GetNameSafe(MyPawn), AlliesAlerted));
+		const FString Msg = FString::Printf(TEXT("TACTICAL NET: %s broadcast player position to %d nearby unit(s)"), *GetNameSafe(MyPawn), AlliesAlerted);
+		UE_LOG(LogCNAI, Log, TEXT("%s"), *Msg);
+		UCNMessageSubsystem::SendDebug(this, Msg, FColor::Magenta, 3.0f);
 	}
 }
 
@@ -351,20 +358,21 @@ void AStateAIController::PerformCombatAttack()
 
 		TriggerPawnCombatEvent(FName("OnPerformAttack"));
 
+#if ENABLE_DRAW_DEBUG
 		if (bDrawDebugAI)
 		{
 			DrawDebugLine(GetWorld(), MyPawn->GetActorLocation() + FVector(0, 0, 50), TargetPlayer->GetActorLocation() + FVector(0, 0, 50), FColor::Red, false, 0.4f, 0, 3.0f);
 		}
+#endif
 
-		if (GEngine)
-		{
-			FString AttackerTitle = TEXT("UNIT-93 DRONE SHOCK");
-			if (EnemyArchetype == EEnemyArchetype::HumanEnforcer) AttackerTitle = TEXT("ENFORCER SUPPRESSION FIRE");
-			else if (EnemyArchetype == EEnemyArchetype::HeavyGoliath) AttackerTitle = TEXT("GOLIATH HEAVY PULSE");
+		FText AttackerTitle = LOCTEXT("AttackDrone", "UNIT-93 DRONE SHOCK");
+		if (EnemyArchetype == EEnemyArchetype::HumanEnforcer) AttackerTitle = LOCTEXT("AttackEnforcer", "ENFORCER SUPPRESSION FIRE");
+		else if (EnemyArchetype == EEnemyArchetype::HeavyGoliath) AttackerTitle = LOCTEXT("AttackGoliath", "GOLIATH HEAVY PULSE");
 
-			GEngine->AddOnScreenDebugMessage(-1, 1.5f, FColor::Red,
-				FString::Printf(TEXT("%s HIT OPERATIVE! (+%.0f BPM)"), *AttackerTitle, AttackBPMPenalty));
-		}
+		UE_LOG(LogCNAI, Log, TEXT("%s hit the player (+%.0f BPM)"), *GetNameSafe(MyPawn), AttackBPMPenalty);
+		UCNMessageSubsystem::SendHUD(this,
+			FText::Format(LOCTEXT("PlayerHit", "{0}! +{1} BPM"), AttackerTitle, FMath::RoundToInt(AttackBPMPenalty)),
+			ECNMessageSeverity::Alert, 1.5f);
 	}
 }
 
@@ -386,10 +394,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 			MoveToLocation(Stimulus.StimulusLocation);
 
-			if (GEngine)
-			{
-				GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Yellow, TEXT("AI ALERT: SUSPICIOUS NOISE DETECTED! INVESTIGATING..."));
-			}
+			UE_LOG(LogCNAI, Log, TEXT("%s heard noise at %s, investigating"), *GetNameSafe(GetPawn()), *Stimulus.StimulusLocation.ToCompactString());
+			UCNMessageSubsystem::SendHUD(this, LOCTEXT("NoiseHeard", "CAUTION: ENEMY HEARD A NOISE AND IS INVESTIGATING"), ECNMessageSeverity::Warning, 3.0f);
 		}
 		return;
 	}
@@ -431,10 +437,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 				GetWorldTimerManager().SetTimer(CombatAttackTimerHandle, this, &AStateAIController::PerformCombatAttack, AttackInterval, true, 0.4f);
 
-				if (GEngine)
-				{
-					GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Red, TEXT("HOSTILE SPOTTED! ENGAGING & ALERTING SQUAD!"));
-				}
+				UE_LOG(LogCNAI, Log, TEXT("%s spotted %s, engaging"), *GetNameSafe(GetPawn()), *GetNameSafe(Actor));
+				UCNMessageSubsystem::SendHUD(this, LOCTEXT("Spotted", "ALERT: YOU HAVE BEEN SPOTTED!"), ECNMessageSeverity::Alert, 3.0f);
 			}
 			else
 			{
@@ -453,10 +457,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 					MoveToLocation(Stimulus.StimulusLocation);
 
-					if (GEngine)
-					{
-						GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Orange, TEXT("TARGET LOST! SQUAD MOVING TO LAST KNOWN POSITION..."));
-					}
+					UE_LOG(LogCNAI, Log, TEXT("%s lost sight of %s, moving to last known position"), *GetNameSafe(GetPawn()), *GetNameSafe(Actor));
+					UCNMessageSubsystem::SendHUD(this, LOCTEXT("TargetLost", "EVASION: ENEMY LOST SIGHT OF YOU AND IS SEARCHING"), ECNMessageSeverity::Warning, 3.0f);
 				}
 			}
 		}
@@ -547,3 +549,4 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, ScanDuration, false);
 }
 
+#undef LOCTEXT_NAMESPACE
