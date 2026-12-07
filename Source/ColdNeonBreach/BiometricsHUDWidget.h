@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "CNMessageSubsystem.h"
 #include "BiometricsHUDWidget.generated.h"
 
 class UTextBlock;
@@ -20,6 +21,7 @@ class COLDNEONBREACH_API UBiometricsHUDWidget : public UUserWidget
 
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	UPROPERTY(BlueprintReadOnly, Category = "HUD|References")
@@ -29,6 +31,32 @@ protected:
 	UTacticalComponent* PlayerTactical = nullptr;
 
 	void TryBindToPlayerComponents();
+
+	/** Gameplay message routing (Tier 1 #5). */
+	UPROPERTY(Transient)
+	TObjectPtr<UCNMessageSubsystem> MessageSubsystem = nullptr;
+
+	FTimerHandle NotificationHideTimer;
+
+	void TryBindToMessageSubsystem();
+	void HideNotification();
+
+	/** Text colour per severity (editable in the WBP Class Defaults). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
+	FLinearColor InfoColor = FLinearColor(0.0f, 0.85f, 1.0f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
+	FLinearColor SuccessColor = FLinearColor(0.15f, 1.0f, 0.35f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
+	FLinearColor WarningColor = FLinearColor(1.0f, 0.65f, 0.1f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "HUD|Notifications")
+	FLinearColor AlertColor = FLinearColor(1.0f, 0.15f, 0.15f, 1.0f);
+
+	/** Optional UMG hook: play a fade/slide animation here. Called after Txt_Notification is updated. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Notifications", meta = (DisplayName = "On HUD Message"))
+	void BP_OnHUDMessage(const FText& Message, ECNMessageSeverity Severity, float Duration);
 
 public:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
@@ -61,6 +89,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
 	UButton* Btn_Restart;
 
+	/** Single-line gameplay notification (door/hack/ammo/AI alert feedback). */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
+	UTextBlock* Txt_Notification;
+
 	UFUNCTION()
 	void HandleBPMChanged(float NewBPM, bool bExhausted);
 
@@ -81,4 +113,7 @@ public:
 
 	UFUNCTION()
 	void HandleRestartClicked();
+
+	UFUNCTION()
+	void HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration);
 };

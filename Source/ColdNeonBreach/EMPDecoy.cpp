@@ -7,6 +7,8 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Perception/AISense_Hearing.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
 #include "HealthComponent.h"
 #include "EngineUtils.h"
 
@@ -76,10 +78,8 @@ void AEMPDecoy::OnProjectileHit(UPrimitiveComponent* HitComponent, AActor* Other
 			}
 		}
 	}
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Cyan, TEXT("EMP DECOY: Signal Emitted! AI Alerted."));
-	}
+	UE_LOG(LogCNGadgets, Log, TEXT("%s detonated at %s (noise range %.0f)"), *GetName(), *GetActorLocation().ToCompactString(), NoiseMaxRange);
+	UCNMessageSubsystem::SendDebug(this, TEXT("EMP DECOY: signal emitted, AI alerted"), FColor::Cyan, 3.0f);
 
 	OnEMPDetonated(GetActorLocation());
 

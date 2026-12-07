@@ -60,8 +60,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Interaction")
 	float MaxBodyInteractionDistance = 260.0f;
 
+	/** Draws interaction/weapon traces. Off by default (Tier 1 #5); toggled by CheatToggleDebugVisuals. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Interaction")
-	bool bDrawDebugTrace = true;
+	bool bDrawDebugTrace = false;
 
 	// --- HACKING STRESS ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Hacking")

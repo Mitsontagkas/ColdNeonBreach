@@ -77,8 +77,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|VisionMath")
 	float VisionConeHalfAngleDegrees = 75.0f;
 
+	/** Draws vision cone, squad-alert and attack lines. Off by default (Tier 1 #5); toggled by the debug cheat. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Debug")
-	bool bDrawDebugAI = true;
+	bool bDrawDebugAI = false;
 
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")

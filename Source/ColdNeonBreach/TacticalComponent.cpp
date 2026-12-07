@@ -19,6 +19,9 @@
 #include "BlastDoor.h"
 #include "EngineUtils.h"
 #include "ColdNeonBreach.h"
+#include "CNMessageSubsystem.h"
+
+#define LOCTEXT_NAMESPACE "ColdNeonTactical"
 
 UTacticalComponent::UTacticalComponent()
 {
@@ -111,11 +114,13 @@ void UTacticalComponent::PerformInteractionTrace()
 		}
 	}
 
+#if ENABLE_DRAW_DEBUG
 	if (bDrawDebugTrace)
 	{
 		const FColor LineColor = (NewFocusedActor != nullptr) ? FColor::Green : FColor::Red;
 		DrawDebugLine(GetWorld(), TraceStart, bHit ? Hit.ImpactPoint : TraceEnd, LineColor, false, -1.0f, 0, 1.0f);
 	}
+#endif
 
 	if (NewFocusedActor != FocusedActor || !NewPrompt.EqualTo(LastPromptText))
 	{
@@ -143,10 +148,8 @@ void UTacticalComponent::TryInteract()
 	if (IsCurrentlyHacking())
 	{
 		StopHacking();
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Orange, TEXT("HACK ABORTED BY OPERATIVE!"));
-		}
+		UE_LOG(LogCNHacking, Log, TEXT("Hack aborted by player"));
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("HackAborted", "HACK ABORTED"), ECNMessageSeverity::Warning, 2.0f);
 		return;
 	}
 
@@ -239,11 +242,11 @@ void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 			);
 		}
 
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Red,
-				FString::Printf(TEXT("BREACH ERROR! +%d BPM & ALARM TRIGGERED! SEQUENCE RESET!"), FMath::RoundToInt(ActiveProtocolData.ErrorPenaltyBPM)));
-		}
+		UE_LOG(LogCNHacking, Log, TEXT("Hack input error (pressed %d): +%.0f BPM, noise reported, sequence reset"),
+			InputDigit, ActiveProtocolData.ErrorPenaltyBPM);
+		UCNMessageSubsystem::SendHUD(this,
+			FText::Format(LOCTEXT("BreachError", "BREACH ERROR! +{0} BPM, ALARM TRIGGERED. SEQUENCE RESET."), FMath::RoundToInt(ActiveProtocolData.ErrorPenaltyBPM)),
+			ECNMessageSeverity::Alert, 3.0f);
 
 		OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, Seq, CurrentHackStepIndex);
 		PrintHackSequenceStatus();
@@ -257,7 +260,9 @@ bool UTacticalComponent::IsCurrentlyHacking() const
 
 void UTacticalComponent::PrintHackSequenceStatus() const
 {
-	if (!GEngine) return;
+	// The HUD's Panel_HackMinigame shows the sequence (OnHackMinigameUpdated). This only logs it,
+	// at Verbose:  console "Log LogCNHacking Verbose"  to see it in the Output Log.
+	if (!UE_LOG_ACTIVE(LogCNHacking, Verbose)) return;
 
 	FString SeqStr;
 	for (int32 i = 0; i < ActiveProtocolData.CodeSequence.Num(); ++i)
@@ -276,8 +281,7 @@ void UTacticalComponent::PrintHackSequenceStatus() const
 		}
 	}
 
-	GEngine->AddOnScreenDebugMessage(777, 10.0f, FColor::Yellow,
-		FString::Printf(TEXT("%s | PRESS KEYS (1-4): %s  (Press E to Abort)"), *ActiveProtocolData.ProtocolTitle.ToString(), *SeqStr));
+	UE_LOG(LogCNHacking, Verbose, TEXT("%s | sequence: %s"), *ActiveProtocolData.ProtocolTitle.ToString(), *SeqStr);
 }
 
 void UTacticalComponent::AddEMPChip(int32 Amount)
@@ -338,10 +342,8 @@ void UTacticalComponent::ReloadWeapon()
 	CurrentAmmo = MaxAmmo;
 	OnAmmoChanged.Broadcast(CurrentAmmo, MaxAmmo);
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, FString::Printf(TEXT("WEAPON RELOADED [%d/%d]"), CurrentAmmo, MaxAmmo));
-	}
+	UE_LOG(LogCNCombat, Log, TEXT("Weapon reloaded %d/%d"), CurrentAmmo, MaxAmmo);
+	UCNMessageSubsystem::SendHUD(this, LOCTEXT("Reloaded", "WEAPON RELOADED"), ECNMessageSeverity::Info, 1.5f);
 }
 
 void UTacticalComponent::FireWeapon()
@@ -353,10 +355,7 @@ void UTacticalComponent::FireWeapon()
 
 	if (CurrentAmmo <= 0)
 	{
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Red, TEXT("OUT OF AMMO! PRESS [R] TO RELOAD!"));
-		}
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("OutOfAmmo", "OUT OF AMMO! PRESS [R] TO RELOAD"), ECNMessageSeverity::Warning, 2.0f);
 		return;
 	}
 
@@ -410,10 +409,12 @@ void UTacticalComponent::FireWeapon()
 		}
 	}
 
+#if ENABLE_DRAW_DEBUG
 	if (bDrawDebugTrace)
 	{
 		DrawDebugLine(GetWorld(), Owner->GetActorLocation() + FVector(0, 0, 50), bHit ? Hit.ImpactPoint : TraceEnd, TargetHealth ? FColor::Green : FColor::Orange, false, 1.2f, 0, 1.5f);
 	}
+#endif
 
 	if (TargetHealth)
 	{
@@ -517,11 +518,15 @@ void UTacticalComponent::CheatToggleDebugVisuals()
 		}
 	}
 
-	if (GEngine)
+	// Debug screen messages (damage numbers, EMP stun, squad broadcasts) follow the same toggle.
+	if (UCNMessageSubsystem* Messages = UCNMessageSubsystem::Get(this))
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Cyan,
-			FString::Printf(TEXT("[DEBUG SYSTEM] Visual Debugging (Traces & AI Cones): %s"), bDrawDebugTrace ? TEXT("ENABLED") : TEXT("DISABLED")));
+		Messages->SetDebugMessagesEnabled(bDrawDebugTrace);
 	}
+
+	const FString Msg = FString::Printf(TEXT("[DEBUG] Visual debugging (traces, AI cones, debug messages): %s"), bDrawDebugTrace ? TEXT("ENABLED") : TEXT("DISABLED"));
+	UE_LOG(LogColdNeonBreach, Log, TEXT("%s"), *Msg);
+	UCNMessageSubsystem::SendDebug(this, Msg, FColor::Cyan, 3.0f, /*bAlwaysShow*/ true);
 #endif
 }
 
@@ -531,11 +536,9 @@ void UTacticalComponent::CheatToggleGodMode()
 	if (BiometricsComp)
 	{
 		BiometricsComp->bGodMode = !BiometricsComp->bGodMode;
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Green,
-				FString::Printf(TEXT("[CHEAT] Biometric God Mode (70 BPM Lock): %s"), BiometricsComp->bGodMode ? TEXT("ON") : TEXT("OFF")));
-		}
+		const FString Msg = FString::Printf(TEXT("[CHEAT] Biometric God Mode (70 BPM lock): %s"), BiometricsComp->bGodMode ? TEXT("ON") : TEXT("OFF"));
+		UE_LOG(LogColdNeonBreach, Log, TEXT("%s"), *Msg);
+		UCNMessageSubsystem::SendDebug(this, Msg, FColor::Green, 3.0f, /*bAlwaysShow*/ true);
 	}
 #endif
 }
@@ -546,10 +549,8 @@ void UTacticalComponent::CheatGrantResources()
 	AddEMPChip(5);
 	ReloadWeapon();
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Yellow, TEXT("[CHEAT] Granted +5 EMP Chips & Full Ammo!"));
-	}
+	UE_LOG(LogColdNeonBreach, Log, TEXT("[CHEAT] Granted +5 EMP chips and full ammo"));
+	UCNMessageSubsystem::SendDebug(this, TEXT("[CHEAT] Granted +5 EMP chips & full ammo"), FColor::Yellow, 3.0f, /*bAlwaysShow*/ true);
 #endif
 }
 
@@ -569,10 +570,10 @@ void UTacticalComponent::CheatUnlockAllDoors()
 		}
 	}
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor::Magenta,
-			FString::Printf(TEXT("[CHEAT - LEVEL SKIP] Force-Unlocked %d Blast Door(s)!"), UnlockedCount));
-	}
+	const FString Msg = FString::Printf(TEXT("[CHEAT] Force-unlocked %d blast door(s)"), UnlockedCount);
+	UE_LOG(LogColdNeonBreach, Log, TEXT("%s"), *Msg);
+	UCNMessageSubsystem::SendDebug(this, Msg, FColor::Magenta, 3.5f, /*bAlwaysShow*/ true);
 #endif
 }
+
+#undef LOCTEXT_NAMESPACE

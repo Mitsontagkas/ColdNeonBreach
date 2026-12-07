@@ -5,6 +5,10 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "CNMessageSubsystem.h"
+#include "ColdNeonBreach.h"
+
+#define LOCTEXT_NAMESPACE "ColdNeonHacking"
 
 ABlastDoor::ABlastDoor()
 {
@@ -52,11 +56,10 @@ void ABlastDoor::RegisterTerminalHacked()
 
 	TerminalsHacked++;
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor::Cyan,
-			FString::Printf(TEXT("SECURITY GATE: Node Override %d / %d"), TerminalsHacked, RequiredTerminals));
-	}
+	UE_LOG(LogCNHacking, Log, TEXT("%s: node override %d/%d"), *GetName(), TerminalsHacked, RequiredTerminals);
+	UCNMessageSubsystem::SendHUD(this,
+		FText::Format(LOCTEXT("NodeOverride", "SECURITY GATE: NODE OVERRIDE {0} / {1}"), TerminalsHacked, RequiredTerminals),
+		ECNMessageSeverity::Info, 3.5f);
 
 	if (TerminalsHacked >= RequiredTerminals)
 	{
@@ -75,18 +78,17 @@ void ABlastDoor::ForceUnlock()
 	}
 	OnDoorUnlocked();
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Green, TEXT("BLAST DOOR UNLOCKED! PATH CLEAR."));
-	}
+	UE_LOG(LogCNHacking, Log, TEXT("%s unlocked"), *GetName());
+	UCNMessageSubsystem::SendHUD(this, LOCTEXT("DoorUnlocked", "BLAST DOOR UNLOCKED. PATH CLEAR."), ECNMessageSeverity::Success, 4.0f);
 }
 
 void ABlastDoor::Interact_Implementation(AActor* Caller)
 {
-	if (!bIsUnlocked && GEngine)
+	if (!bIsUnlocked)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor::Red,
-			FString::Printf(TEXT("ACCESS DENIED: Override %d more Terminal(s)!"), RequiredTerminals - TerminalsHacked));
+		UCNMessageSubsystem::SendHUD(this,
+			FText::Format(LOCTEXT("AccessDenied", "ACCESS DENIED: OVERRIDE {0} MORE TERMINAL(S)"), RequiredTerminals - TerminalsHacked),
+			ECNMessageSeverity::Warning, 2.5f);
 	}
 }
 
@@ -100,3 +102,4 @@ FText ABlastDoor::GetInteractionPrompt_Implementation() const
 	return FText::FromString(FString::Printf(TEXT("LOCKED [NODES: %d/%d]"), TerminalsHacked, RequiredTerminals));
 }
 
+#undef LOCTEXT_NAMESPACE
