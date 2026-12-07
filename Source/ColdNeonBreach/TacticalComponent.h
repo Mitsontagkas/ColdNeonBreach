@@ -138,17 +138,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Tactical|Combat")
 	void SetAiming(bool bNewAiming);
 
-	// --- CAMERA SUBSYSTEM (5-6/8 RUBRIC: ADS ZOOM & CAMERA SHAKE) ---
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float DefaultFOV = 90.0f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float AimDownSightsFOV = 65.0f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")
-	float AimInterpSpeed = 12.0f;
-
-	float CurrentCameraFOV = 90.0f;
+	// --- CAMERA SUBSYSTEM (ADS & CAMERA SHAKE) ---
+	// ADS zoom + shoulder offset come from the GASP GameplayCameras Aim rigs (CameraRig_*_Aim).
+	// SandboxCharacter_Mover binds OnAimStateChanged -> PlayerInputState.WantsToAim, so the
+	// CameraDirector switches to the Aim rig only when SetAiming() allows it.
 
 	/** Weapon fire shake (one-shot, e.g. CS_CN_WeaponFire). Played by FireWeapon(). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Camera")

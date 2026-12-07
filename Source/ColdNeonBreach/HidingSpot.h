@@ -51,6 +51,10 @@ public:
 
 	float SavedPlayerZ = 0.0f;
 
+	/** View target that was active before hiding (the pawn with the SpringArm camera, or the
+	 *  GameplayCameras system host actor). Restored on exit so both camera systems work. */
+	TWeakObjectPtr<AActor> SavedViewTarget;
+
 	//  HackableInterface
 	virtual void Interact_Implementation(AActor* Caller) override;
 	virtual FText GetInteractionPrompt_Implementation() const override;

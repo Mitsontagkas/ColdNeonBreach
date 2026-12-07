@@ -15,7 +15,6 @@
 #include "DrawDebugHelpers.h"
 #include "HealthComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Camera/CameraComponent.h"
 #include "StateAIController.h"
 #include "BlastDoor.h"
 #include "EngineUtils.h"
@@ -73,16 +72,6 @@ void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		const float StressRate = (ActiveTerminal != nullptr) ? ActiveProtocolData.StressBPMPerSecond : HackingStressBPMPerSecond;
 		BiometricsComp->IncreaseBPM(StressRate * DeltaTime);
 	}
-	if (AActor* Owner = GetOwner())
-	{
-		if (UCameraComponent* FollowCam = Owner->FindComponentByClass<UCameraComponent>())
-		{
-			const float TargetFOV = bIsAiming ? AimDownSightsFOV : DefaultFOV;
-			CurrentCameraFOV = FMath::FInterpTo(CurrentCameraFOV, TargetFOV, DeltaTime, AimInterpSpeed);
-			FollowCam->SetFieldOfView(CurrentCameraFOV);
-		}
-	}
-
 	UpdateStressShake();
 }
 
