@@ -20,6 +20,7 @@
 #include "EngineUtils.h"
 #include "ColdNeonBreach.h"
 #include "CNMessageSubsystem.h"
+#include "GameFramework/DamageType.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonTactical"
 
@@ -416,9 +417,27 @@ void UTacticalComponent::FireWeapon()
 	}
 #endif
 
+	const FVector ShotDir = (TraceEnd - TraceStart).GetSafeNormal();
+
 	if (TargetHealth)
 	{
 		TargetHealth->ApplyTacticalDamage(WeaponDamage, Hit.BoneName, Owner);
+	}
+	else if (bHit && Hit.GetActor())
+	{
+		// Non-character targets (e.g. ACNConstrainedProp chain) get standard point damage so they can react.
+		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), WeaponDamage, ShotDir, Hit, GetOwnerPlayerController(), Owner, UDamageType::StaticClass());
+	}
+
+	// Physics push on anything simulating (crates, lamp, sign, door leaf).
+	if (bHit && WeaponImpulse > 0.0f)
+	{
+		UPrimitiveComponent* HitComp = Hit.GetComponent();
+		if (HitComp && HitComp->IsSimulatingPhysics(Hit.BoneName))
+		{
+			HitComp->AddImpulseAtLocation(ShotDir * WeaponImpulse, Hit.ImpactPoint, Hit.BoneName);
+			UE_LOG(LogCNCombat, Verbose, TEXT("Shot pushed %s (%s)"), *GetNameSafe(Hit.GetActor()), *GetNameSafe(HitComp));
+		}
 	}
 }
 

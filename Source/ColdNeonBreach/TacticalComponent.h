@@ -121,6 +121,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Combat")
 	float WeaponRange = 3500.0f;
 
+	/** Impulse (kg*cm/s) applied at the hit point of any simulating body that is shot (crates, constrained props). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Combat", meta = (ClampMin = "0"))
+	float WeaponImpulse = 6000.0f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tactical|Combat")
 	bool bIsAiming = false;
 
