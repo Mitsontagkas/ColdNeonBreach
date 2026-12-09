@@ -29,20 +29,7 @@ public class ColdNeonBreach : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[] { });
 
 		PublicIncludePaths.AddRange(new string[] {
-			"ColdNeonBreach",
-			"ColdNeonBreach/Variant_Platforming",
-			"ColdNeonBreach/Variant_Platforming/Animation",
-			"ColdNeonBreach/Variant_Combat",
-			"ColdNeonBreach/Variant_Combat/AI",
-			"ColdNeonBreach/Variant_Combat/Animation",
-			"ColdNeonBreach/Variant_Combat/Gameplay",
-			"ColdNeonBreach/Variant_Combat/Interfaces",
-			"ColdNeonBreach/Variant_Combat/UI",
-			"ColdNeonBreach/Variant_SideScrolling",
-			"ColdNeonBreach/Variant_SideScrolling/AI",
-			"ColdNeonBreach/Variant_SideScrolling/Gameplay",
-			"ColdNeonBreach/Variant_SideScrolling/Interfaces",
-			"ColdNeonBreach/Variant_SideScrolling/UI"
+			"ColdNeonBreach"
 		});
 
 		// Uncomment if you are using Slate UI
