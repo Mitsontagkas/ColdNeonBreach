@@ -2,7 +2,7 @@
 	"FileVersion": 3,
 	"EngineAssociation": "5.8",
 	"Category": "",
-	"Description": "",
+	"Description": "Cold Neon: Breach - stealth vertical slice prototype",
 	"Modules": [
 		{
 			"Name": "ColdNeonBreach",
