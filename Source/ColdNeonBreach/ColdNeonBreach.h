@@ -13,6 +13,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogCNAI, Log, All);       // StateAIController: perc
 DECLARE_LOG_CATEGORY_EXTERN(LogCNCombat, Log, All);   // HealthComponent, weapon fire/reload, EMP stun
 DECLARE_LOG_CATEGORY_EXTERN(LogCNHacking, Log, All);  // Terminals, blast doors, hack minigame
 DECLARE_LOG_CATEGORY_EXTERN(LogCNGadgets, Log, All);  // EMP decoy and pickups
+DECLARE_LOG_CATEGORY_EXTERN(LogCNPhysics, Log, All);  // Constrained props (lamp, sign, chained door), impact noise
 
 /** Custom trace channel for hitscan weapons (Project Settings > Collision > "Weapon").
  *  Default response is Block; Pawn/CharacterCapsule/Ragdoll ignore it, so traces reach the
