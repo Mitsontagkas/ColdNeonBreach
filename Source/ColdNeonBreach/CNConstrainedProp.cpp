@@ -130,7 +130,11 @@ float ACNConstrainedProp::TakeDamage(float DamageAmount, FDamageEvent const& Dam
 {
 	const float Applied = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 
-	APawn* InstigatorPawn = EventInstigator ? EventInstigator->GetPawn() : Cast<APawn>(DamageCauser);
+	APawn* InstigatorPawn = EventInstigator ? EventInstigator->GetPawn() : nullptr;
+	if (!InstigatorPawn)
+	{
+		InstigatorPawn = Cast<APawn>(DamageCauser);
+	}
 	if (InstigatorPawn)
 	{
 		LastInstigatorPawn = InstigatorPawn;
