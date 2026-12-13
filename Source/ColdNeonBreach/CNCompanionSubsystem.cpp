@@ -8,6 +8,7 @@
 #include "BiometricsComponent.h"
 #include "HttpServerModule.h"
 #include "IHttpRouter.h"
+#include "HttpPath.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
 #include "Async/Async.h"
@@ -26,6 +27,9 @@
 
 namespace CNCompanion
 {
+	/** Path of the phone page. The phone opens http://<pc-ip>:<port>/hack */
+	static const TCHAR* PagePath = TEXT("/hack");
+
 	static TAutoConsoleVariable<int32> CVarEnable(
 		TEXT("CN.Companion.Enable"), 1,
 		TEXT("1 = host the phone companion web server for the hacking minigame (read when the game starts)."),
@@ -186,7 +190,8 @@ bool UCNCompanionSubsystem::StartServer()
 	};
 	const FRouteDef Routes[] =
 	{
-		{ TEXT("/"),       EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Page },
+		// The page cannot live on "/": UE 5.8's HttpRouter asserts IsValidPath() for the root path.
+		{ CNCompanion::PagePath, EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Page },
 		{ TEXT("/state"),  EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::State },
 		{ TEXT("/input"),  EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Input },
 		{ TEXT("/rotate"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Rotate },
@@ -194,7 +199,15 @@ bool UCNCompanionSubsystem::StartServer()
 
 	for (const FRouteDef& Def : Routes)
 	{
-		FHttpRouteHandle Handle = Router->BindRoute(FHttpPath(Def.Path), Def.Verb,
+		const FHttpPath RoutePath(Def.Path);
+		if (!RoutePath.IsValidPath())
+		{
+			// BindRoute check()s this and would take the Editor down with it.
+			UE_LOG(LogCNHacking, Error, TEXT("Companion: route %s is not a valid HTTP path, skipped"), Def.Path);
+			continue;
+		}
+
+		FHttpRouteHandle Handle = Router->BindRoute(RoutePath, Def.Verb,
 			FHttpRequestHandler::CreateUObject(this, &UCNCompanionSubsystem::HandleRequest, Def.RouteId));
 
 		if (Handle.IsValid())
@@ -219,7 +232,7 @@ bool UCNCompanionSubsystem::StartServer()
 	HttpServer.StartAllListeners();
 
 	bListening = true;
-	CompanionUrl = FString::Printf(TEXT("http://%s:%d"), *FindLanAddress(), Port);
+	CompanionUrl = FString::Printf(TEXT("http://%s:%d%s"), *FindLanAddress(), Port, CNCompanion::PagePath);
 
 	UE_LOG(LogCNHacking, Log, TEXT("Companion: open %s on the phone, pairing code %s"), *CompanionUrl, *PairCode);
 	BroadcastStatus();
