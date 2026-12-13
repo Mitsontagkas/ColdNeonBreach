@@ -81,20 +81,78 @@ void UHealthComponent::ApplyTacticalDamage(float BaseDamage, FName HitBoneName, 
 			// enable Ragdoll Physics in Skeletal Mesh if Character!
 			if (ACharacter* OwnerChar = Cast<ACharacter>(Owner))
 			{
-				if (OwnerChar->GetCapsuleComponent())
-				{
-					OwnerChar->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				}
-				if (OwnerChar->GetMesh())
-				{
-					OwnerChar->GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
-					OwnerChar->GetMesh()->SetSimulatePhysics(true);
-				}
+				StartRagdoll(OwnerChar);
 			}
 		}
 
 		OnEntityDied.Broadcast(DamageCauser);
 	}
+}
+
+void UHealthComponent::StartRagdoll(ACharacter* OwnerChar)
+{
+	if (!OwnerChar) return;
+
+	// CMC must stop: with the capsule's collision off it would keep "falling" through the floor
+	// and keep moving the mesh's attach parent under the simulating bodies.
+	if (UCharacterMovementComponent* MoveComp = OwnerChar->GetCharacterMovement())
+	{
+		MoveComp->StopMovementImmediately();
+		MoveComp->DisableMovement();
+		MoveComp->SetComponentTickEnabled(false);
+	}
+
+	if (UCapsuleComponent* Capsule = OwnerChar->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	USkeletalMeshComponent* Mesh = OwnerChar->GetMesh();
+	if (!Mesh) return;
+
+	Mesh->SetCollisionProfileName(TEXT("Ragdoll"));
+	Mesh->SetSimulatePhysics(true);
+
+	// Damp every body, not just the root (UPrimitiveComponent::SetLinearDamping only touches the root body).
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (Body)
+		{
+			Body->LinearDamping = RagdollLinearDamping;
+			Body->AngularDamping = RagdollAngularDamping;
+			Body->UpdateDampingProperties();
+		}
+	}
+	Mesh->WakeAllRigidBodies();
+
+	if (RagdollSettleTime > 0.0f)
+	{
+		GetWorld()->GetTimerManager().SetTimer(RagdollSettleTimerHandle, this, &UHealthComponent::SettleRagdoll, RagdollSettleTime, false);
+	}
+}
+
+void UHealthComponent::SettleRagdoll()
+{
+	const ACharacter* OwnerChar = Cast<ACharacter>(GetOwner());
+	USkeletalMeshComponent* Mesh = OwnerChar ? OwnerChar->GetMesh() : nullptr;
+	if (!Mesh || !Mesh->IsSimulatingPhysics()) return;
+
+	// Keep simulating (turning it off would snap the mesh back to the anim pose), but kill all motion,
+	// pin it with heavy damping so contacts between overlapping bodies cannot wake it into jitter, and sleep it.
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (Body)
+		{
+			Body->LinearDamping = RagdollSettledDamping;
+			Body->AngularDamping = RagdollSettledDamping;
+			Body->UpdateDampingProperties();
+		}
+	}
+	Mesh->SetAllPhysicsLinearVelocity(FVector::ZeroVector);
+	Mesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	Mesh->PutAllRigidBodiesToSleep();
+
+	UE_LOG(LogCNCombat, Log, TEXT("%s ragdoll settled"), *GetNameSafe(GetOwner()));
 }
 
 void UHealthComponent::ApplyEMPStun(float StunDuration)
