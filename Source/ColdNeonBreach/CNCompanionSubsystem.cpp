@@ -575,7 +575,7 @@ void UCNCompanionSubsystem::StartRoutePuzzle(const FHackingProtocolRow& Protocol
 	++Revision;
 
 	UE_LOG(LogCNHacking, Log, TEXT("Companion: Signal Route %dx%d, %d ICE, glitch above %.0f BPM"),
-		Route.GetSize(), Protocol.IceTiles, GlitchBPMThreshold);
+		Route.GetSize(), Route.GetSize(), Protocol.IceTiles, GlitchBPMThreshold);
 
 	if (bPhoneConnected)
 	{
@@ -629,8 +629,8 @@ void UCNCompanionSubsystem::BroadcastStatus()
 void UCNCompanionSubsystem::LogStatus() const
 {
 	UE_LOG(LogCNHacking, Display, TEXT("Companion: listening=%d url=%s code=%s phone=%d hack=%d route=%d solved=%d ice=%d"),
-		bListening, *CompanionUrl, *PairCode, bPhoneConnected, bHackActive, bRouteActive,
-		bRouteActive && Route.IsSolved(), bRouteActive && Route.IsTouchingIce());
+		bListening ? 1 : 0, *CompanionUrl, *PairCode, bPhoneConnected ? 1 : 0, bHackActive ? 1 : 0, bRouteActive ? 1 : 0,
+		(bRouteActive && Route.IsSolved()) ? 1 : 0, (bRouteActive && Route.IsTouchingIce()) ? 1 : 0);
 }
 
 void UCNCompanionSubsystem::CheatSolveRoute()
