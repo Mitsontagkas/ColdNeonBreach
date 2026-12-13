@@ -11,6 +11,7 @@
 #include "HttpPath.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
+#include "Sockets.h"
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -98,6 +99,41 @@ namespace CNCompanion
 		case ECNRouteTileType::Tee:      return TEXT("T");
 		default:                         return TEXT("X");
 		}
+	}
+
+	static TAutoConsoleVariable<FString> CVarAddress(
+		TEXT("CN.Companion.Address"), TEXT(""),
+		TEXT("Optional LAN IP shown to the player for the phone URL. Empty = detect automatically (read when the game starts)."),
+		ECVF_Default);
+
+	/** Local IPv4 of the adapter that holds the default route, or empty. Sends no traffic. */
+	static FString FindDefaultRouteAddress(ISocketSubsystem& Sockets)
+	{
+		FString Result;
+		FSocket* Probe = Sockets.CreateSocket(NAME_DGram, TEXT("CNCompanionRouteProbe"), false);
+		if (!Probe)
+		{
+			return Result;
+		}
+
+		bool bIpValid = false;
+		TSharedRef<FInternetAddr> Remote = Sockets.CreateInternetAddr();
+		Remote->SetIp(TEXT("8.8.8.8"), bIpValid);
+		Remote->SetPort(53);
+
+		if (bIpValid && Probe->Connect(*Remote))
+		{
+			TSharedRef<FInternetAddr> Local = Sockets.CreateInternetAddr();
+			Probe->GetAddress(*Local);
+			Result = Local->ToString(false);
+			if (Result == TEXT("0.0.0.0"))
+			{
+				Result.Reset();
+			}
+		}
+
+		Sockets.DestroySocket(Probe);
+		return Result;
 	}
 
 	static bool IsPrivateIPv4(const FString& Ip)
@@ -256,13 +292,33 @@ void UCNCompanionSubsystem::StopServer()
 
 FString UCNCompanionSubsystem::FindLanAddress() const
 {
+	// 1) Manual override for venues with odd networks: [ConsoleVariables] CN.Companion.Address=192.168.1.23
+	const FString Override = CNCompanion::CVarAddress.GetValueOnGameThread().TrimStartAndEnd();
+	if (!Override.IsEmpty())
+	{
+		return Override;
+	}
+
 	ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	if (!Sockets) return TEXT("127.0.0.1");
 
-	// Prefer a private IPv4 adapter address (Wi-Fi / hotspot). Virtual adapters can also match,
-	// so every candidate is logged; CN.Companion.Status shows the chosen one.
+	// 2) Ask the OS which adapter carries the default route: "connect" a UDP socket to a public
+	// address (no packet is sent) and read back its local address. This skips VMware / VirtualBox /
+	// Hyper-V host-only adapters (e.g. 192.168.x.1), which have no gateway.
+	{
+		const FString RouteIp = CNCompanion::FindDefaultRouteAddress(*Sockets);
+		UE_LOG(LogCNHacking, Verbose, TEXT("Companion: default route adapter %s"), RouteIp.IsEmpty() ? TEXT("(none)") : *RouteIp);
+		if (CNCompanion::IsPrivateIPv4(RouteIp))
+		{
+			return RouteIp;
+		}
+	}
+
+	// 3) Fallback (offline network): best private IPv4 adapter address. Virtual host-only adapters
+	// usually end in .1, so those only win when nothing else exists.
 	TArray<TSharedPtr<FInternetAddr>> Addresses;
 	FString Best;
+	int32 BestScore = -1;
 	if (Sockets->GetLocalAdapterAddresses(Addresses))
 	{
 		for (const TSharedPtr<FInternetAddr>& Address : Addresses)
@@ -272,9 +328,15 @@ FString UCNCompanionSubsystem::FindLanAddress() const
 			if (Ip.Contains(TEXT(":"))) continue; // IPv6
 
 			UE_LOG(LogCNHacking, Verbose, TEXT("Companion: adapter address %s"), *Ip);
-			if (CNCompanion::IsPrivateIPv4(Ip) && (Best.IsEmpty() || (Ip.StartsWith(TEXT("192.168.")) && !Best.StartsWith(TEXT("192.168.")))))
+			if (!CNCompanion::IsPrivateIPv4(Ip)) continue;
+
+			int32 Score = 1;
+			if (Ip.StartsWith(TEXT("192.168.")) || Ip.StartsWith(TEXT("172.20.10."))) Score += 1; // home routers, iPhone hotspot
+			if (Ip.EndsWith(TEXT(".1"))) Score -= 2; // typical virtual host-only adapter
+			if (Score > BestScore)
 			{
 				Best = Ip;
+				BestScore = Score;
 			}
 		}
 	}
