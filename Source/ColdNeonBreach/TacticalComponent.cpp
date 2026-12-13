@@ -213,9 +213,7 @@ void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 
 		if (CurrentHackStepIndex >= Seq.Num())
 		{
-			ATerminal* CompletedTerminal = ActiveTerminal;
-			StopHacking();
-			CompletedTerminal->CompleteTerminalHack();
+			CompleteActiveHack();
 			return;
 		}
 
@@ -224,34 +222,58 @@ void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 	}
 	else
 	{
-		CurrentHackStepIndex = 0;
-
-		if (BiometricsComp)
-		{
-			BiometricsComp->IncreaseBPM(ActiveProtocolData.ErrorPenaltyBPM);
-		}
-
-		if (AActor* Owner = GetOwner())
-		{
-			UAISense_Hearing::ReportNoiseEvent(
-				GetWorld(),
-				Owner->GetActorLocation(),
-				1.0f,
-				Owner,
-				1800.0f,
-				FName("HackErrorAlarm")
-			);
-		}
-
-		UE_LOG(LogCNHacking, Log, TEXT("Hack input error (pressed %d): +%.0f BPM, noise reported, sequence reset"),
-			InputDigit, ActiveProtocolData.ErrorPenaltyBPM);
-		UCNMessageSubsystem::SendHUD(this,
+		UE_LOG(LogCNHacking, Log, TEXT("Hack input error (pressed %d)"), InputDigit);
+		ApplyHackError(
 			FText::Format(LOCTEXT("BreachError", "BREACH ERROR! +{0} BPM, ALARM TRIGGERED. SEQUENCE RESET."), FMath::RoundToInt(ActiveProtocolData.ErrorPenaltyBPM)),
-			ECNMessageSeverity::Alert, 3.0f);
-
-		OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, Seq, CurrentHackStepIndex);
-		PrintHackSequenceStatus();
+			FName("HackErrorAlarm"));
 	}
+}
+
+void UTacticalComponent::CompleteActiveHack()
+{
+	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
+
+	ATerminal* CompletedTerminal = ActiveTerminal;
+	StopHacking();
+	CompletedTerminal->CompleteTerminalHack();
+}
+
+void UTacticalComponent::ApplyHackError(const FText& HUDMessage, FName NoiseTag)
+{
+	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
+
+	CurrentHackStepIndex = 0;
+
+	if (BiometricsComp)
+	{
+		BiometricsComp->IncreaseBPM(ActiveProtocolData.ErrorPenaltyBPM);
+	}
+
+	if (AActor* Owner = GetOwner())
+	{
+		UAISense_Hearing::ReportNoiseEvent(
+			GetWorld(),
+			Owner->GetActorLocation(),
+			1.0f,
+			Owner,
+			1800.0f,
+			NoiseTag
+		);
+	}
+
+	UE_LOG(LogCNHacking, Log, TEXT("Hack error '%s': +%.0f BPM, noise reported, sequence reset"),
+		*NoiseTag.ToString(), ActiveProtocolData.ErrorPenaltyBPM);
+	UCNMessageSubsystem::SendHUD(this, HUDMessage, ECNMessageSeverity::Alert, 3.0f);
+
+	OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, ActiveProtocolData.CodeSequence, CurrentHackStepIndex);
+	PrintHackSequenceStatus();
+}
+
+bool UTacticalComponent::GetActiveHackProtocol(FHackingProtocolRow& OutProtocol) const
+{
+	if (!IsCurrentlyHacking()) return false;
+	OutProtocol = ActiveProtocolData;
+	return true;
 }
 
 bool UTacticalComponent::IsCurrentlyHacking() const
