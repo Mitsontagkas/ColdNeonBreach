@@ -11,6 +11,16 @@
 class UStaticMeshComponent;
 class ABlastDoor;
 
+/** Which minigame a terminal runs. The keyboard key sequence (CodeSequence) always works as a fallback. */
+UENUM(BlueprintType)
+enum class ECNHackPuzzleType : uint8
+{
+	/** Key sequence only (keys 1-4 on PC, or the 1-4 pad on the phone companion). */
+	Sequence,
+	/** Signal Route tile puzzle on the phone companion. The key sequence still completes the hack on PC. */
+	SignalRoute
+};
+
 // DataTable Row Structure (For 7-8/8 in the Coursework's UI Subsystem)
 USTRUCT(BlueprintType)
 struct FHackingProtocolRow : public FTableRowBase
@@ -36,6 +46,27 @@ struct FHackingProtocolRow : public FTableRowBase
 	//  Lore / Email that unloxks the terminal
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData", meta = (MultiLine = true))
 	FText LorePayload = FText::FromString(TEXT("LOG ENTRY: Ministry firewalls compromised."));
+
+	// --- Phone companion puzzle (UCNCompanionSubsystem) ---
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData|Companion")
+	ECNHackPuzzleType PuzzleType = ECNHackPuzzleType::Sequence;
+
+	/** Signal Route grid is GridSize x GridSize tiles. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData|Companion", meta = (ClampMin = "3", ClampMax = "8", EditCondition = "PuzzleType == ECNHackPuzzleType::SignalRoute"))
+	int32 GridSize = 5;
+
+	/** Locked ICE tiles. Pointing a powered wire into one traces the hack (ErrorPenaltyBPM + AI noise). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData|Companion", meta = (ClampMin = "0", ClampMax = "12", EditCondition = "PuzzleType == ECNHackPuzzleType::SignalRoute"))
+	int32 IceTiles = 3;
+
+	/** Above this BPM random tiles glitch (rotate on their own). Calm down to stop it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData|Companion", meta = (ClampMin = "0", EditCondition = "PuzzleType == ECNHackPuzzleType::SignalRoute"))
+	float GlitchBPMThreshold = 110.0f;
+
+	/** Seconds between glitches while above GlitchBPMThreshold. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HackingData|Companion", meta = (ClampMin = "0.25", EditCondition = "PuzzleType == ECNHackPuzzleType::SignalRoute"))
+	float GlitchInterval = 2.5f;
 };
 
 UCLASS()

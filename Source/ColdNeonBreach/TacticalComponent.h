@@ -102,6 +102,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Tactical|Queries")
 	bool IsCurrentlyHacking() const;
 
+	/** Finishes the active hack successfully (key sequence done, or Signal Route solved on the phone). */
+	void CompleteActiveHack();
+
+	/**
+	 * Breach error: +ErrorPenaltyBPM, AI hearing noise, HUD alert, key sequence reset.
+	 * Used by a wrong key and by a Signal Route ICE trace.
+	 */
+	void ApplyHackError(const FText& HUDMessage, FName NoiseTag);
+
+	/** Protocol of the terminal being hacked. False when not hacking. */
+	bool GetActiveHackProtocol(FHackingProtocolRow& OutProtocol) const;
+
+	ATerminal* GetActiveTerminal() const { return ActiveTerminal; }
+
 	UFUNCTION(BlueprintCallable, Category = "Tactical|Actions")
 	void AddEMPChip(int32 Amount = 1);
 

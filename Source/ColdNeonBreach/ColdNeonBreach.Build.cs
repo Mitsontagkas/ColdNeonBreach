@@ -23,7 +23,11 @@ public class ColdNeonBreach : ModuleRules
 			"NavigationSystem",
             "UMG",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			// Phone companion web server for the hacking minigame (UCNCompanionSubsystem)
+			"HTTPServer",
+			"Json",
+			"Sockets"
         });
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

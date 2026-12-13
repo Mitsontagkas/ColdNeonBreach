@@ -4,6 +4,7 @@
 #include "BiometricsHUDWidget.h"
 #include "BiometricsComponent.h"
 #include "TacticalComponent.h"
+#include "CNCompanionSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
@@ -39,13 +40,14 @@ void UBiometricsHUDWidget::NativeDestruct()
 
 bool UBiometricsHUDWidget::IsFullyBound() const
 {
-	return PlayerBiometrics && PlayerTactical && MessageSubsystem;
+	return PlayerBiometrics && PlayerTactical && MessageSubsystem && CompanionSubsystem;
 }
 
 void UBiometricsHUDWidget::TryBind()
 {
 	TryBindToPlayerComponents();
 	TryBindToMessageSubsystem();
+	TryBindToCompanionSubsystem();
 
 	if (IsFullyBound())
 	{
@@ -110,6 +112,21 @@ void UBiometricsHUDWidget::TryBindToMessageSubsystem()
 	}
 }
 
+void UBiometricsHUDWidget::TryBindToCompanionSubsystem()
+{
+	if (CompanionSubsystem) return;
+
+	CompanionSubsystem = UCNCompanionSubsystem::Get(this);
+	if (CompanionSubsystem)
+	{
+		CompanionSubsystem->OnCompanionStatusChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleCompanionStatusChanged);
+
+		// Push the current status so the Blueprint can show the URL and pairing code.
+		HandleCompanionStatusChanged(CompanionSubsystem->IsListening(), CompanionSubsystem->GetCompanionUrl(),
+			CompanionSubsystem->GetPairCode(), CompanionSubsystem->IsPhoneConnected());
+	}
+}
+
 void UBiometricsHUDWidget::UnbindAll()
 {
 	if (IsValid(PlayerBiometrics))
@@ -133,6 +150,12 @@ void UBiometricsHUDWidget::UnbindAll()
 		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
 	}
 	MessageSubsystem = nullptr;
+
+	if (IsValid(CompanionSubsystem))
+	{
+		CompanionSubsystem->OnCompanionStatusChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleCompanionStatusChanged);
+	}
+	CompanionSubsystem = nullptr;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -174,6 +197,11 @@ void UBiometricsHUDWidget::HandleHackMinigameUpdated(bool bIsActive, FText Proto
 void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration)
 {
 	BP_OnHUDMessage(Message, Severity, Duration);
+}
+
+void UBiometricsHUDWidget::HandleCompanionStatusChanged(bool bListening, FText Url, FText PairCode, bool bPhoneConnected)
+{
+	BP_OnCompanionStatusChanged(bListening, Url, PairCode, bPhoneConnected);
 }
 
 // -------------------------------------------------------------------------------------------------
