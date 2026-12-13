@@ -23,6 +23,13 @@ protected:
 	FTimerHandle StunTimerHandle;
 	void EndEMPStun();
 
+	// --- death ragdoll ---
+	FTimerHandle RagdollSettleTimerHandle;
+	/** Turns the owning Character into a damped ragdoll: CMC off, capsule off, mesh simulating. */
+	void StartRagdoll(class ACharacter* OwnerChar);
+	/** Called RagdollSettleTime after death: puts the bodies to sleep and pins them with heavy damping. */
+	void SettleRagdoll();
+
 public:
 	// --- life&armor ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Health")
@@ -53,6 +60,23 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|EMP")
 	bool bIsStunned = false;
+
+	// --- death ragdoll ---
+	/** Linear damping on every ragdoll body while it falls (stops sliding). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollLinearDamping = 0.5f;
+
+	/** Angular damping on every ragdoll body while it falls (stops limbs spinning/jittering). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollAngularDamping = 3.0f;
+
+	/** Seconds after death before the ragdoll is put to sleep and pinned. 0 = never settle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollSettleTime = 3.0f;
+
+	/** Damping applied at settle time so the sleeping ragdoll cannot be woken back into jitter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollSettledDamping = 100.0f;
 
 	// --- DELEGATES ---
 	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
