@@ -11,6 +11,7 @@
 #include "HttpServerResponse.h"
 #include "CNSignalRoutePuzzle.h"
 #include "Terminal.h"
+#include "UObject/ObjectKey.h"
 #include "CNCompanionSubsystem.generated.h"
 
 class IHttpRouter;
@@ -25,8 +26,63 @@ enum class ECNCompanionRoute : uint8
 	Page,
 	State,
 	Input,
-	Rotate
+	Rotate,
+	Ability,
+	Map
 };
+
+/**
+ * One entry of the event queue the phone reads from GET /state?since=<seq>.
+ * Seq grows by one per event and never repeats within one run (see "epoch" in /state).
+ */
+struct FCNCompanionEvent
+{
+	int32 Seq = 0;
+	double Time = 0.0;
+	FName Type;
+	FString Text;
+	/** Map id of the actor the event is about (same ids as GET /map), or INDEX_NONE. */
+	int32 SubjectId = INDEX_NONE;
+};
+
+/** What the phone (Whisper) asked for on POST /ability. */
+USTRUCT(BlueprintType)
+struct FCNWhisperAbilityRequest
+{
+	GENERATED_BODY()
+
+	/** Ability name sent by the phone, e.g. "ping", "loop", "door", "distract", "counter". */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	FName Ability;
+
+	/** Map id from GET /map (?target=), or INDEX_NONE. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	int32 TargetId = INDEX_NONE;
+
+	/** The actor behind TargetId. Null when no target was sent. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	TObjectPtr<AActor> Target = nullptr;
+
+	/** World position picked on the schematic map (?x=&y=). Z is the player's Z. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	bool bHasLocation = false;
+};
+
+/** Answer of the gameplay side to an ability request. Reason is a short code for the phone ("cooldown", "trace", ...). */
+struct FCNWhisperAbilityResult
+{
+	bool bAccepted = false;
+	FString Reason;
+};
+
+/** Native handler for POST /ability. Bound by the Whisper Ops gameplay component (step 2). */
+DECLARE_DELEGATE_RetVal_OneParam(FCNWhisperAbilityResult, FCNWhisperAbilityHandler, const FCNWhisperAbilityRequest& /*Request*/);
+
+/** Blueprint hook for POST /ability, used only while no native handler is bound (prototyping). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperAbilityRequested, const FCNWhisperAbilityRequest&, Request);
 
 /**
  * Phone companion for the hacking minigame.
@@ -34,7 +90,13 @@ enum class ECNCompanionRoute : uint8
  * The game hosts a tiny web server on the LAN (built-in HTTPServer module). A phone on the same
  * Wi-Fi opens http://<PC IP>:<port>, enters the pairing code shown on the HUD and plays the hack
  * on its touchscreen. The phone polls GET /state and sends POST /input (key 1-4) or POST /rotate
- * (Signal Route tile). The game stays the authority: it generates the puzzle, validates every move
+ * (Signal Route tile).
+ *
+ * Whisper Ops protocol (GDD 12.5 step 1):
+ *  - GET /state?since=<seq> also returns "epoch", "seq" and the queued events newer than <seq>.
+ *  - POST /ability?name=<ability>[&target=<map id>][&x=<cm>&y=<cm>] asks the game to run a Whisper ability.
+ *  - GET /map returns the schematic map (player, enemies + vision cones, doors, terminals, hiding spots).
+ *    The phone polls it at ~5 Hz; the server rebuilds it at most every MapCacheSeconds. The game stays the authority: it generates the puzzle, validates every move
  * and completes or penalises the hack through UTacticalComponent. The keyboard key sequence keeps
  * working in parallel, so the game never depends on the phone.
  *
@@ -80,11 +142,46 @@ public:
 	/** Debug cheat: solves the active Signal Route puzzle (console: CN.Companion.SolveRoute). */
 	void CheatSolveRoute();
 
+	// --- Whisper Ops: event queue ---
+
+	/**
+	 * Queues an event for the phone (read through GET /state?since=). Returns its seq.
+	 * Type is a short snake_case code ("hack_start", "ice_trace", "spotted"...), Text is optional.
+	 */
+	int32 PushEvent(FName Type, const FString& Text = FString(), AActor* Subject = nullptr);
+
+	/** Blueprint version of PushEvent. */
+	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Companion", meta = (AdvancedDisplay = "Subject"))
+	void PushCompanionEvent(FName Type, const FString& Text, AActor* Subject = nullptr) { PushEvent(Type, Text, Subject); }
+
+	/** Seq of the newest queued event (0 = none yet). */
+	int32 GetLatestEventSeq() const { return NextEventSeq - 1; }
+
+	// --- Whisper Ops: abilities ---
+
+	/** Native handler of POST /ability. Bind with BindUObject; unbind on EndPlay. */
+	FCNWhisperAbilityHandler WhisperAbilityHandler;
+
+	/** Fired for POST /ability only while WhisperAbilityHandler is unbound (Blueprint prototyping). */
+	UPROPERTY(BlueprintAssignable, Category = "ColdNeon|Companion")
+	FOnCNWhisperAbilityRequested OnWhisperAbilityRequested;
+
+	// --- Whisper Ops: map ids ---
+
+	/** Stable id of an actor on the phone map for the current level (assigned on first use). INDEX_NONE for null. */
+	int32 GetMapId(AActor* Actor);
+
+	/** Actor behind a map id, or null if unknown / destroyed. */
+	AActor* FindMapActor(int32 MapId) const;
+
 private:
 	// --- HTTP ---
 	bool HandleRequest(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete, ECNCompanionRoute Route);
 	TUniquePtr<FHttpServerResponse> ProcessRoute(ECNCompanionRoute Route, const TMap<FString, FString>& Query);
-	TUniquePtr<FHttpServerResponse> MakeStateResponse();
+	TUniquePtr<FHttpServerResponse> MakeStateResponse(const TMap<FString, FString>& Query);
+	TUniquePtr<FHttpServerResponse> ProcessAbility(const TMap<FString, FString>& Query);
+	TUniquePtr<FHttpServerResponse> MakeMapResponse();
+	FString BuildMapJson();
 	bool StartServer();
 	void StopServer();
 	FString FindLanAddress() const;
@@ -138,4 +235,27 @@ private:
 	int32 GlitchSerial = 0;
 	int32 ResultSerial = 0;
 	FString LastResult = TEXT("none");
+
+	// --- Whisper Ops: event queue ---
+	TArray<FCNCompanionEvent> Events;
+	int32 NextEventSeq = 1;
+	/** Random per run: the phone resets its "since" when this changes (PIE restart, new game). */
+	int32 Epoch = 0;
+	double StartTime = 0.0;
+
+	// --- Whisper Ops: abilities ---
+	double LastAbilityTime = -1000.0;
+
+	// --- Whisper Ops: map ---
+	void ResetMapIds(UWorld* World);
+	TWeakObjectPtr<UWorld> MapWorld;
+	/** World for which the "level" event was last queued. */
+	TWeakObjectPtr<UWorld> AnnouncedWorld;
+	TMap<FObjectKey, int32> ActorToMapId;
+	TMap<int32, TWeakObjectPtr<AActor>> MapIdToActor;
+	int32 NextMapId = 1;
+	/** Grows as actors are seen, so the phone's map scale stays stable. Reset per level. */
+	FBox2D MapBounds = FBox2D(ForceInit);
+	FString CachedMapJson;
+	double CachedMapTime = -1000.0;
 };

@@ -6,6 +6,11 @@
 #include "ColdNeonBreach.h"
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
+#include "StateAIController.h"
+#include "BlastDoor.h"
+#include "HidingSpot.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "EngineUtils.h"
 #include "HttpServerModule.h"
 #include "IHttpRouter.h"
 #include "HttpPath.h"
@@ -47,6 +52,60 @@ namespace CNCompanion
 	/** Ticker period. Real time, not game time. */
 	constexpr float TickPeriod = 0.1f;
 
+	/** Events kept for the phone. It polls every ~150 ms, so this covers several seconds of bursts. */
+	constexpr int32 MaxQueuedEvents = 64;
+
+	/** The phone polls /map at ~5 Hz; rebuild it at most this often (several phones / retries share it). */
+	constexpr double MapCacheSeconds = 0.15;
+
+	/** Minimum time between two POST /ability calls (double taps, retries). */
+	constexpr double AbilityMinIntervalSeconds = 0.25;
+
+	/** Margin around everything seen on the map, in cm. */
+	constexpr double MapBoundsPadding = 500.0;
+
+	/** Ability names: lower-case letters, digits and '_', 1-24 chars. */
+	static bool IsValidAbilityName(const FString& Name)
+	{
+		if (Name.IsEmpty() || Name.Len() > 24) return false;
+		for (const TCHAR Char : Name)
+		{
+			if (!FChar::IsLower(Char) && !FChar::IsDigit(Char) && Char != TEXT('_')) return false;
+		}
+		return true;
+	}
+
+	/** Strict integer parse for query values ("12", "-340"). */
+	static bool ParseInt(const FString* Text, int32& Out)
+	{
+		if (!Text || Text->IsEmpty() || !Text->IsNumeric() || Text->Contains(TEXT("."))) return false;
+		Out = FCString::Atoi(**Text);
+		return true;
+	}
+
+	static bool ParseDouble(const FString* Text, double& Out)
+	{
+		if (!Text || Text->IsEmpty() || !Text->IsNumeric()) return false;
+		Out = FCString::Atod(**Text);
+		return true;
+	}
+
+	static const TCHAR* ArchetypeCode(EEnemyArchetype Archetype)
+	{
+		switch (Archetype)
+		{
+		case EEnemyArchetype::HumanEnforcer: return TEXT("enforcer");
+		case EEnemyArchetype::HeavyGoliath:  return TEXT("goliath");
+		default:                             return TEXT("drone");
+		}
+	}
+
+	/** Round to whole cm / degrees: keeps the 5 Hz map small. */
+	static void SetInt(const TSharedRef<FJsonObject>& Object, const TCHAR* Field, double Value)
+	{
+		Object->SetNumberField(Field, FMath::RoundToDouble(Value));
+	}
+
 	static UCNCompanionSubsystem* FromWorld(UWorld* World)
 	{
 		UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
@@ -62,6 +121,20 @@ namespace CNCompanion
 			{
 				Companion->LogStatus();
 			}
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs CmdEvent(
+		TEXT("CN.Companion.Event"),
+		TEXT("Queues a test event for the phone: CN.Companion.Event <type> [text...]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UCNCompanionSubsystem* Companion = FromWorld(World);
+			if (!Companion || Args.Num() == 0) return;
+
+			TArray<FString> TextParts(Args);
+			const FString Type = TextParts[0];
+			TextParts.RemoveAt(0);
+			Companion->PushEvent(FName(*Type), FString::Join(TextParts, TEXT(" ")));
 		}));
 
 #if !UE_BUILD_SHIPPING
@@ -159,6 +232,8 @@ void UCNCompanionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	GlitchStream.Initialize(FPlatformTime::Cycles());
 	PairCode = FString::Printf(TEXT("%04d"), FMath::RandRange(0, 9999));
+	Epoch = FMath::RandRange(1, MAX_int32 - 1);
+	StartTime = FPlatformTime::Seconds();
 
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateUObject(this, &UCNCompanionSubsystem::TickCompanion), CNCompanion::TickPeriod);
@@ -183,6 +258,7 @@ void UCNCompanionSubsystem::Deinitialize()
 		Tactical->OnHackMinigameUpdated.RemoveDynamic(this, &UCNCompanionSubsystem::HandleHackMinigameUpdated);
 	}
 	BoundTactical.Reset();
+	WhisperAbilityHandler.Unbind();
 
 	StopServer();
 	Super::Deinitialize();
@@ -231,6 +307,8 @@ bool UCNCompanionSubsystem::StartServer()
 		{ TEXT("/state"),  EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::State },
 		{ TEXT("/input"),  EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Input },
 		{ TEXT("/rotate"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Rotate },
+		{ TEXT("/ability"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Ability },
+		{ TEXT("/map"),    EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Map },
 	};
 
 	for (const FRouteDef& Def : Routes)
@@ -400,6 +478,15 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 		TickCompanion(0.0f);
 	}
 
+	if (InRoute == ECNCompanionRoute::Ability)
+	{
+		return ProcessAbility(Query);
+	}
+	if (InRoute == ECNCompanionRoute::Map)
+	{
+		return MakeMapResponse();
+	}
+
 	UTacticalComponent* Tactical = GetTactical();
 
 	if (InRoute == ECNCompanionRoute::Input)
@@ -417,6 +504,7 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 			if (bWrong)
 			{
 				++AlertSerial;
+				PushEvent(FName("hack_error"), FString(), HackTerminal.Get());
 			}
 			UE_LOG(LogCNHacking, Verbose, TEXT("Companion: input %d"), Digit);
 			Tactical->SubmitHackInput(Digit);
@@ -437,10 +525,10 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 		}
 	}
 
-	return MakeStateResponse();
+	return MakeStateResponse(Query);
 }
 
-TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse()
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse(const TMap<FString, FString>& Query)
 {
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetNumberField(TEXT("rev"), Revision);
@@ -464,6 +552,38 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse()
 	Root->SetNumberField(TEXT("glitch"), GlitchSerial);
 	Root->SetStringField(TEXT("result"), LastResult);
 	Root->SetNumberField(TEXT("resultSerial"), ResultSerial);
+
+	// Event queue. Without ?since= only the cursor is sent (first poll / old page).
+	Root->SetNumberField(TEXT("epoch"), Epoch);
+	Root->SetNumberField(TEXT("seq"), GetLatestEventSeq());
+	int32 Since = 0;
+	if (CNCompanion::ParseInt(Query.Find(TEXT("since")), Since))
+	{
+		TArray<TSharedPtr<FJsonValue>> EventsJson;
+		for (const FCNCompanionEvent& Event : Events)
+		{
+			if (Event.Seq <= Since) continue;
+
+			const TSharedRef<FJsonObject> EventJson = MakeShared<FJsonObject>();
+			EventJson->SetNumberField(TEXT("seq"), Event.Seq);
+			EventJson->SetNumberField(TEXT("t"), FMath::RoundToDouble(Event.Time * 10.0) / 10.0);
+			EventJson->SetStringField(TEXT("type"), Event.Type.ToString());
+			if (!Event.Text.IsEmpty())
+			{
+				EventJson->SetStringField(TEXT("text"), Event.Text);
+			}
+			if (Event.SubjectId != INDEX_NONE)
+			{
+				EventJson->SetNumberField(TEXT("id"), Event.SubjectId);
+			}
+			EventsJson.Add(MakeShared<FJsonValueObject>(EventJson));
+		}
+		Root->SetArrayField(TEXT("events"), EventsJson);
+
+		// The phone fell behind further than the queue reaches: it missed events and should resync.
+		const bool bDropped = Events.Num() > 0 && Events[0].Seq > Since + 1 && Since < GetLatestEventSeq();
+		Root->SetBoolField(TEXT("dropped"), bDropped);
+	}
 
 	if (bRouteActive && Route.IsValid())
 	{
@@ -529,6 +649,7 @@ bool UCNCompanionSubsystem::TickCompanion(float DeltaTime)
 			if (Route.GlitchRandomTile(GlitchStream) != INDEX_NONE)
 			{
 				++GlitchSerial;
+				PushEvent(FName("glitch"));
 				UE_LOG(LogCNHacking, Verbose, TEXT("Companion: glitch at %.0f BPM"), Biometrics->CurrentBPM);
 				OnRouteChanged(false);
 			}
@@ -575,6 +696,18 @@ void UCNCompanionSubsystem::RefreshPlayerBinding()
 	if (Current)
 	{
 		Current->OnHackMinigameUpdated.AddUniqueDynamic(this, &UCNCompanionSubsystem::HandleHackMinigameUpdated);
+
+		// New level: the phone drops its map and ids when it sees this event.
+		UWorld* World = Current->GetWorld();
+		if (World != AnnouncedWorld.Get())
+		{
+			AnnouncedWorld = World;
+			if (World != MapWorld.Get())
+			{
+				ResetMapIds(World);
+			}
+			PushEvent(FName("level"), World ? World->GetMapName() : FString());
+		}
 	}
 }
 
@@ -603,6 +736,7 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 			const ATerminal* Terminal = HackTerminal.Get();
 			LastResult = (Terminal && Terminal->bIsHacked) ? TEXT("breached") : TEXT("aborted");
 			++ResultSerial;
+			PushEvent(FName("hack_result"), LastResult, HackTerminal.Get());
 		}
 
 		bHackActive = false;
@@ -626,6 +760,7 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 	{
 		LastResult = TEXT("none");
 		ClearRoutePuzzle();
+		PushEvent(FName("hack_start"), ProtocolTitle.ToString(), Terminal);
 
 		FHackingProtocolRow Protocol;
 		if (Tactical && Tactical->GetActiveHackProtocol(Protocol) && Protocol.PuzzleType == ECNHackPuzzleType::SignalRoute)
@@ -679,6 +814,7 @@ void UCNCompanionSubsystem::OnRouteChanged(bool bPlayerMove)
 	if (bTouching && !bRouteTouchingIce && bPlayerMove)
 	{
 		++AlertSerial;
+		PushEvent(FName("ice_trace"), FString(), HackTerminal.Get());
 		Tactical->ApplyHackError(
 			LOCTEXT("IceTrace", "ICE TRACE! ALARM TRIGGERED. REROUTE THE SIGNAL."),
 			FName("HackIceTrace"));
@@ -706,6 +842,8 @@ void UCNCompanionSubsystem::LogStatus() const
 	UE_LOG(LogCNHacking, Display, TEXT("Companion: listening=%d url=%s code=%s phone=%d hack=%d route=%d solved=%d ice=%d"),
 		bListening ? 1 : 0, *CompanionUrl, *PairCode, bPhoneConnected ? 1 : 0, bHackActive ? 1 : 0, bRouteActive ? 1 : 0,
 		(bRouteActive && Route.IsSolved()) ? 1 : 0, (bRouteActive && Route.IsTouchingIce()) ? 1 : 0);
+	UE_LOG(LogCNHacking, Display, TEXT("Companion: epoch=%d seq=%d queued=%d mapIds=%d abilityHandler=%d"),
+		Epoch, GetLatestEventSeq(), Events.Num(), MapIdToActor.Num(), WhisperAbilityHandler.IsBound() ? 1 : 0);
 }
 
 void UCNCompanionSubsystem::CheatSolveRoute()
@@ -718,6 +856,328 @@ void UCNCompanionSubsystem::CheatSolveRoute()
 	UE_LOG(LogCNHacking, Log, TEXT("Companion: cheat solve"));
 	Route.ForceSolve();
 	OnRouteChanged(false);
+}
+
+// -------------------------------------------------------------------------------------------------
+// Whisper Ops: event queue
+// -------------------------------------------------------------------------------------------------
+
+int32 UCNCompanionSubsystem::PushEvent(FName Type, const FString& Text, AActor* Subject)
+{
+	FCNCompanionEvent Event;
+	Event.Seq = NextEventSeq++;
+	Event.Time = FPlatformTime::Seconds() - StartTime;
+	Event.Type = Type;
+	Event.Text = Text.Left(160);
+	Event.SubjectId = GetMapId(Subject);
+
+	if (Events.Num() >= CNCompanion::MaxQueuedEvents)
+	{
+		Events.RemoveAt(0, Events.Num() - CNCompanion::MaxQueuedEvents + 1);
+	}
+	Events.Add(MoveTemp(Event));
+
+	UE_LOG(LogCNHacking, Verbose, TEXT("Companion: event %d %s \"%s\""), Events.Last().Seq, *Type.ToString(), *Events.Last().Text);
+	return Events.Last().Seq;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Whisper Ops: abilities
+// -------------------------------------------------------------------------------------------------
+
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessAbility(const TMap<FString, FString>& Query)
+{
+	const FString* NameText = Query.Find(TEXT("name"));
+	if (!NameText || !CNCompanion::IsValidAbilityName(*NameText))
+	{
+		return CNCompanion::MakeError(TEXT("name"), EHttpServerResponseCodes::BadRequest);
+	}
+
+	FCNWhisperAbilityRequest Request;
+	Request.Ability = FName(**NameText);
+
+	// Optional target (map id from GET /map).
+	if (const FString* TargetText = Query.Find(TEXT("target")))
+	{
+		if (!CNCompanion::ParseInt(TargetText, Request.TargetId))
+		{
+			return CNCompanion::MakeError(TEXT("target"), EHttpServerResponseCodes::BadRequest);
+		}
+		Request.Target = FindMapActor(Request.TargetId);
+	}
+
+	// Optional map point; x and y come together.
+	const FString* XText = Query.Find(TEXT("x"));
+	const FString* YText = Query.Find(TEXT("y"));
+	if (XText || YText)
+	{
+		double X = 0.0;
+		double Y = 0.0;
+		if (!CNCompanion::ParseDouble(XText, X) || !CNCompanion::ParseDouble(YText, Y))
+		{
+			return CNCompanion::MakeError(TEXT("xy"), EHttpServerResponseCodes::BadRequest);
+		}
+		const UTacticalComponent* Tactical = GetTactical();
+		const AActor* Player = Tactical ? Tactical->GetOwner() : nullptr;
+		Request.Location = FVector(X, Y, Player ? Player->GetActorLocation().Z : 0.0);
+		Request.bHasLocation = true;
+	}
+
+	// Gameplay-independent refusals. Everything else (cooldowns, Trace, valid targets) is the handler's call.
+	FCNWhisperAbilityResult Result;
+	const double Now = FPlatformTime::Seconds();
+	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+
+	if (Now - LastAbilityTime < CNCompanion::AbilityMinIntervalSeconds)
+	{
+		Result.Reason = TEXT("busy");
+	}
+	else if (!GetTactical())
+	{
+		Result.Reason = TEXT("noplayer");
+	}
+	else if (World && World->IsPaused())
+	{
+		Result.Reason = TEXT("paused");
+	}
+	else if (Request.TargetId != INDEX_NONE && !Request.Target)
+	{
+		Result.Reason = TEXT("target");
+	}
+	else
+	{
+		LastAbilityTime = Now;
+		if (WhisperAbilityHandler.IsBound())
+		{
+			Result = WhisperAbilityHandler.Execute(Request);
+		}
+		else if (OnWhisperAbilityRequested.IsBound())
+		{
+			OnWhisperAbilityRequested.Broadcast(Request);
+			Result.bAccepted = true;
+		}
+		else
+		{
+			Result.Reason = TEXT("unavailable");
+		}
+	}
+
+	if (Result.Reason != TEXT("busy"))
+	{
+		PushEvent(Result.bAccepted ? FName("ability") : FName("ability_denied"), Request.Ability.ToString(), Request.Target);
+	}
+
+	UE_LOG(LogCNHacking, Log, TEXT("Companion: ability %s target=%d -> %s %s"),
+		*Request.Ability.ToString(), Request.TargetId, Result.bAccepted ? TEXT("ok") : TEXT("denied"), *Result.Reason);
+
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetBoolField(TEXT("ok"), Result.bAccepted);
+	Root->SetStringField(TEXT("name"), Request.Ability.ToString());
+	Root->SetStringField(TEXT("reason"), Result.Reason);
+	Root->SetNumberField(TEXT("seq"), GetLatestEventSeq());
+
+	FString Json;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
+	FJsonSerializer::Serialize(Root, Writer);
+	return CNCompanion::MakeJson(Json);
+}
+
+// -------------------------------------------------------------------------------------------------
+// Whisper Ops: schematic map
+// -------------------------------------------------------------------------------------------------
+
+void UCNCompanionSubsystem::ResetMapIds(UWorld* World)
+{
+	MapWorld = World;
+	ActorToMapId.Reset();
+	MapIdToActor.Reset();
+	NextMapId = 1;
+	MapBounds = FBox2D(ForceInit);
+	CachedMapJson.Reset();
+	CachedMapTime = -1000.0;
+}
+
+int32 UCNCompanionSubsystem::GetMapId(AActor* Actor)
+{
+	if (!Actor) return INDEX_NONE;
+
+	UWorld* World = Actor->GetWorld();
+	if (World != MapWorld.Get())
+	{
+		ResetMapIds(World);
+	}
+
+	if (const int32* Existing = ActorToMapId.Find(FObjectKey(Actor)))
+	{
+		return *Existing;
+	}
+
+	const int32 NewId = NextMapId++;
+	ActorToMapId.Add(FObjectKey(Actor), NewId);
+	MapIdToActor.Add(NewId, Actor);
+	return NewId;
+}
+
+AActor* UCNCompanionSubsystem::FindMapActor(int32 MapId) const
+{
+	const TWeakObjectPtr<AActor>* Found = MapIdToActor.Find(MapId);
+	return Found ? Found->Get() : nullptr;
+}
+
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeMapResponse()
+{
+	const double Now = FPlatformTime::Seconds();
+	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (CachedMapJson.IsEmpty() || World != MapWorld.Get() || Now - CachedMapTime >= CNCompanion::MapCacheSeconds)
+	{
+		CachedMapJson = BuildMapJson();
+		CachedMapTime = Now;
+	}
+	return CNCompanion::MakeJson(CachedMapJson);
+}
+
+FString UCNCompanionSubsystem::BuildMapJson()
+{
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (World != MapWorld.Get())
+	{
+		ResetMapIds(World);
+	}
+
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetNumberField(TEXT("t"), FMath::RoundToDouble((FPlatformTime::Seconds() - StartTime) * 10.0) / 10.0);
+	Root->SetStringField(TEXT("level"), World ? World->GetMapName() : FString());
+
+	auto AddPoint = [this](const FVector& Location)
+	{
+		MapBounds += FVector2D(Location.X, Location.Y);
+	};
+
+	// Player.
+	const UTacticalComponent* Tactical = GetTactical();
+	AActor* Player = Tactical ? Tactical->GetOwner() : nullptr;
+	TSharedPtr<FJsonObject> PlayerJson;
+	if (Player)
+	{
+		const FVector Location = Player->GetActorLocation();
+		const TSharedRef<FJsonObject> PlayerObject = MakeShared<FJsonObject>();
+		PlayerObject->SetNumberField(TEXT("id"), GetMapId(Player));
+		CNCompanion::SetInt(PlayerObject, TEXT("x"), Location.X);
+		CNCompanion::SetInt(PlayerObject, TEXT("y"), Location.Y);
+		CNCompanion::SetInt(PlayerObject, TEXT("z"), Location.Z);
+		CNCompanion::SetInt(PlayerObject, TEXT("yaw"), Player->GetActorRotation().Yaw);
+		Root->SetObjectField(TEXT("player"), PlayerObject);
+		PlayerJson = PlayerObject;
+		AddPoint(Location);
+	}
+
+	TArray<TSharedPtr<FJsonValue>> EnemiesJson;
+	TArray<TSharedPtr<FJsonValue>> DoorsJson;
+	TArray<TSharedPtr<FJsonValue>> TerminalsJson;
+	TArray<TSharedPtr<FJsonValue>> HidesJson;
+	bool bPlayerHidden = false;
+
+	if (World)
+	{
+		// Enemies: one entry per possessed AI pawn, with its vision cone.
+		for (TActorIterator<AStateAIController> It(World); It; ++It)
+		{
+			AStateAIController* Controller = *It;
+			APawn* EnemyPawn = Controller ? Controller->GetPawn() : nullptr;
+			if (!EnemyPawn) continue;
+
+			const FVector Location = EnemyPawn->GetActorLocation();
+			const TCHAR* State = TEXT("patrol");
+			if (Controller->IsPawnIncapacitated())      State = TEXT("down");
+			else if (Controller->TargetPlayer)          State = TEXT("alert");
+			else if (Controller->bIsInvestigating)      State = TEXT("search");
+
+			const TSharedRef<FJsonObject> EnemyJson = MakeShared<FJsonObject>();
+			EnemyJson->SetNumberField(TEXT("id"), GetMapId(EnemyPawn));
+			EnemyJson->SetStringField(TEXT("type"), CNCompanion::ArchetypeCode(Controller->EnemyArchetype));
+			CNCompanion::SetInt(EnemyJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(EnemyJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(EnemyJson, TEXT("z"), Location.Z);
+			CNCompanion::SetInt(EnemyJson, TEXT("yaw"), EnemyPawn->GetActorRotation().Yaw);
+			EnemyJson->SetStringField(TEXT("state"), State);
+			CNCompanion::SetInt(EnemyJson, TEXT("cone"), Controller->VisionConeHalfAngleDegrees);
+			CNCompanion::SetInt(EnemyJson, TEXT("range"), Controller->SightConfig ? Controller->SightConfig->SightRadius : 0.0);
+			EnemiesJson.Add(MakeShared<FJsonValueObject>(EnemyJson));
+			AddPoint(Location);
+		}
+
+		for (TActorIterator<ABlastDoor> It(World); It; ++It)
+		{
+			ABlastDoor* Door = *It;
+			const FVector Location = Door->GetActorLocation();
+			const TSharedRef<FJsonObject> DoorJson = MakeShared<FJsonObject>();
+			DoorJson->SetNumberField(TEXT("id"), GetMapId(Door));
+			CNCompanion::SetInt(DoorJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(DoorJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(DoorJson, TEXT("yaw"), Door->GetActorRotation().Yaw);
+			DoorJson->SetBoolField(TEXT("open"), Door->bIsUnlocked);
+			DoorsJson.Add(MakeShared<FJsonValueObject>(DoorJson));
+			AddPoint(Location);
+		}
+
+		for (TActorIterator<ATerminal> It(World); It; ++It)
+		{
+			ATerminal* Terminal = *It;
+			const FVector Location = Terminal->GetActorLocation();
+			const TSharedRef<FJsonObject> TerminalJson = MakeShared<FJsonObject>();
+			TerminalJson->SetNumberField(TEXT("id"), GetMapId(Terminal));
+			CNCompanion::SetInt(TerminalJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(TerminalJson, TEXT("y"), Location.Y);
+			TerminalJson->SetBoolField(TEXT("hacked"), Terminal->bIsHacked);
+			TerminalJson->SetNumberField(TEXT("door"), GetMapId(Terminal->LinkedDoor));
+			TerminalsJson.Add(MakeShared<FJsonValueObject>(TerminalJson));
+			AddPoint(Location);
+		}
+
+		for (TActorIterator<AHidingSpot> It(World); It; ++It)
+		{
+			AHidingSpot* Spot = *It;
+			const FVector Location = Spot->GetActorLocation();
+			const bool bBusy = Spot->OccupantActor != nullptr;
+			bPlayerHidden |= (Player && Spot->OccupantActor == Player);
+
+			const TSharedRef<FJsonObject> HideJson = MakeShared<FJsonObject>();
+			HideJson->SetNumberField(TEXT("id"), GetMapId(Spot));
+			CNCompanion::SetInt(HideJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(HideJson, TEXT("y"), Location.Y);
+			HideJson->SetBoolField(TEXT("busy"), bBusy);
+			HidesJson.Add(MakeShared<FJsonValueObject>(HideJson));
+			AddPoint(Location);
+		}
+	}
+
+	if (PlayerJson.IsValid())
+	{
+		PlayerJson->SetBoolField(TEXT("hidden"), bPlayerHidden);
+	}
+
+	Root->SetArrayField(TEXT("enemies"), EnemiesJson);
+	Root->SetArrayField(TEXT("doors"), DoorsJson);
+	Root->SetArrayField(TEXT("terminals"), TerminalsJson);
+	Root->SetArrayField(TEXT("hides"), HidesJson);
+
+	// Grow-only bounds (padded) so the phone can scale the map without it jumping around.
+	TArray<TSharedPtr<FJsonValue>> BoundsJson;
+	if (MapBounds.bIsValid)
+	{
+		BoundsJson.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(MapBounds.Min.X - CNCompanion::MapBoundsPadding)));
+		BoundsJson.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(MapBounds.Min.Y - CNCompanion::MapBoundsPadding)));
+		BoundsJson.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(MapBounds.Max.X + CNCompanion::MapBoundsPadding)));
+		BoundsJson.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(MapBounds.Max.Y + CNCompanion::MapBoundsPadding)));
+	}
+	Root->SetArrayField(TEXT("bounds"), BoundsJson);
+
+	FString Json;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
+	FJsonSerializer::Serialize(Root, Writer);
+	return Json;
 }
 
 #undef LOCTEXT_NAMESPACE
