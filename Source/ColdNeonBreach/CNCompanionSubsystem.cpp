@@ -3,6 +3,7 @@
 #include "CNCompanionSubsystem.h"
 #include "CNCompanionPage.h"
 #include "CNMessageSubsystem.h"
+#include "CNWhisperOpsComponent.h"
 #include "ColdNeonBreach.h"
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
@@ -73,6 +74,23 @@ namespace CNCompanion
 			if (!FChar::IsLower(Char) && !FChar::IsDigit(Char) && Char != TEXT('_')) return false;
 		}
 		return true;
+	}
+
+	/** Ability argument: letters and digits only, max 32 chars (may be empty). */
+	static bool IsValidAbilityArg(const FString& Arg)
+	{
+		if (Arg.Len() > 32) return false;
+		for (const TCHAR Char : Arg)
+		{
+			if (!FChar::IsAlnum(Char)) return false;
+		}
+		return true;
+	}
+
+	/** Map name without the PIE prefix ("UEDPIE_0_Lvl_ThirdPerson" -> "Lvl_ThirdPerson"). */
+	static FString CleanMapName(const UWorld* World)
+	{
+		return World ? UWorld::RemovePIEPrefix(World->GetMapName()) : FString();
 	}
 
 	/** Strict integer parse for query values ("12", "-340"). */
@@ -259,6 +277,9 @@ void UCNCompanionSubsystem::Deinitialize()
 	}
 	BoundTactical.Reset();
 	WhisperAbilityHandler.Unbind();
+	WhisperOps.Reset();
+	OnRemoteRouteIce.Clear();
+	OnRemoteRouteEnded.Clear();
 
 	StopServer();
 	Super::Deinitialize();
@@ -553,6 +574,15 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse(const T
 	Root->SetStringField(TEXT("result"), LastResult);
 	Root->SetNumberField(TEXT("resultSerial"), ResultSerial);
 
+	// Whisper Ops: remote route flag + gameplay block (link, Trace, abilities, counter-hack).
+	Root->SetBoolField(TEXT("remote"), bRemoteRoute);
+	if (const UCNWhisperOpsComponent* Ops = WhisperOps.Get())
+	{
+		const TSharedRef<FJsonObject> WhisperJson = MakeShared<FJsonObject>();
+		Ops->WriteStateJson(WhisperJson);
+		Root->SetObjectField(TEXT("whisper"), WhisperJson);
+	}
+
 	// Event queue. Without ?since= only the cursor is sent (first poll / old page).
 	Root->SetNumberField(TEXT("epoch"), Epoch);
 	Root->SetNumberField(TEXT("seq"), GetLatestEventSeq());
@@ -686,6 +716,7 @@ void UCNCompanionSubsystem::RefreshPlayerBinding()
 
 	// New pawn or level: start clean.
 	BoundTactical = Current;
+	bRemoteRoute = false;
 	bHackActive = false;
 	HackSequence.Reset();
 	HackStep = 0;
@@ -706,7 +737,7 @@ void UCNCompanionSubsystem::RefreshPlayerBinding()
 			{
 				ResetMapIds(World);
 			}
-			PushEvent(FName("level"), World ? World->GetMapName() : FString());
+			PushEvent(FName("level"), CNCompanion::CleanMapName(World));
 		}
 	}
 }
@@ -727,6 +758,14 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 {
 	UTacticalComponent* Tactical = GetTactical();
 	++Revision;
+
+	if (bRemoteRoute)
+	{
+		// Whisper's remote route owns the puzzle. Kaelen's own "inactive" broadcasts don't touch it;
+		// Kaelen starting a terminal hack takes the phone over.
+		if (!bIsActive) return;
+		EndRemoteRoute(false);
+	}
 
 	if (!bIsActive)
 	{
@@ -787,7 +826,7 @@ void UCNCompanionSubsystem::StartRoutePuzzle(const FHackingProtocolRow& Protocol
 	UE_LOG(LogCNHacking, Log, TEXT("Companion: Signal Route %dx%d, %d ICE, glitch above %.0f BPM"),
 		Route.GetSize(), Route.GetSize(), Protocol.IceTiles, GlitchBPMThreshold);
 
-	if (bPhoneConnected)
+	if (bPhoneConnected && !bRemoteRoute)
 	{
 		UCNMessageSubsystem::SendHUD(GetGameInstance(), LOCTEXT("RouteOnPhone", "SIGNAL ROUTE OPEN ON COMPANION"), ECNMessageSeverity::Info, 3.0f);
 	}
@@ -804,6 +843,31 @@ void UCNCompanionSubsystem::ClearRoutePuzzle()
 void UCNCompanionSubsystem::OnRouteChanged(bool bPlayerMove)
 {
 	++Revision;
+
+	if (bRemoteRoute)
+	{
+		// Whisper's route: ICE raises her Trace (the component listens), success breaches the terminal.
+		const bool bTouching = Route.IsTouchingIce();
+		if (bTouching && !bRouteTouchingIce && bPlayerMove)
+		{
+			++AlertSerial;
+			PushEvent(FName("ice_trace"), TEXT("whisper"), HackTerminal.Get());
+			OnRemoteRouteIce.Broadcast();
+		}
+		bRouteTouchingIce = bTouching;
+
+		if (Route.IsSolved())
+		{
+			UE_LOG(LogCNHacking, Log, TEXT("Companion: remote Signal Route solved"));
+			ATerminal* Terminal = HackTerminal.Get();
+			EndRemoteRoute(true);
+			if (Terminal)
+			{
+				Terminal->CompleteTerminalHack();
+			}
+		}
+		return;
+	}
 
 	UTacticalComponent* Tactical = GetTactical();
 	if (!Tactical || !Tactical->IsCurrentlyHacking()) return;
@@ -842,8 +906,8 @@ void UCNCompanionSubsystem::LogStatus() const
 	UE_LOG(LogCNHacking, Display, TEXT("Companion: listening=%d url=%s code=%s phone=%d hack=%d route=%d solved=%d ice=%d"),
 		bListening ? 1 : 0, *CompanionUrl, *PairCode, bPhoneConnected ? 1 : 0, bHackActive ? 1 : 0, bRouteActive ? 1 : 0,
 		(bRouteActive && Route.IsSolved()) ? 1 : 0, (bRouteActive && Route.IsTouchingIce()) ? 1 : 0);
-	UE_LOG(LogCNHacking, Display, TEXT("Companion: epoch=%d seq=%d queued=%d mapIds=%d abilityHandler=%d"),
-		Epoch, GetLatestEventSeq(), Events.Num(), MapIdToActor.Num(), WhisperAbilityHandler.IsBound() ? 1 : 0);
+	UE_LOG(LogCNHacking, Display, TEXT("Companion: epoch=%d seq=%d queued=%d mapIds=%d abilityHandler=%d remoteRoute=%d"),
+		Epoch, GetLatestEventSeq(), Events.Num(), MapIdToActor.Num(), WhisperAbilityHandler.IsBound() ? 1 : 0, bRemoteRoute ? 1 : 0);
 }
 
 void UCNCompanionSubsystem::CheatSolveRoute()
@@ -895,6 +959,15 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessAbility(const TMap
 
 	FCNWhisperAbilityRequest Request;
 	Request.Ability = FName(**NameText);
+
+	if (const FString* ArgText = Query.Find(TEXT("arg")))
+	{
+		if (!CNCompanion::IsValidAbilityArg(*ArgText))
+		{
+			return CNCompanion::MakeError(TEXT("arg"), EHttpServerResponseCodes::BadRequest);
+		}
+		Request.Arg = *ArgText;
+	}
 
 	// Optional target (map id from GET /map).
 	if (const FString* TargetText = Query.Find(TEXT("target")))
@@ -1047,7 +1120,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetNumberField(TEXT("t"), FMath::RoundToDouble((FPlatformTime::Seconds() - StartTime) * 10.0) / 10.0);
-	Root->SetStringField(TEXT("level"), World ? World->GetMapName() : FString());
+	Root->SetStringField(TEXT("level"), CNCompanion::CleanMapName(World));
 
 	auto AddPoint = [this](const FVector& Location)
 	{
@@ -1103,6 +1176,8 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			EnemyJson->SetStringField(TEXT("state"), State);
 			CNCompanion::SetInt(EnemyJson, TEXT("cone"), Controller->VisionConeHalfAngleDegrees);
 			CNCompanion::SetInt(EnemyJson, TEXT("range"), Controller->SightConfig ? Controller->SightConfig->SightRadius : 0.0);
+			const UCNWhisperOpsComponent* Ops = WhisperOps.Get();
+			EnemyJson->SetBoolField(TEXT("pinged"), Ops && Ops->IsEnemyPinged(EnemyPawn));
 			EnemiesJson.Add(MakeShared<FJsonValueObject>(EnemyJson));
 			AddPoint(Location);
 		}
@@ -1178,6 +1253,100 @@ FString UCNCompanionSubsystem::BuildMapJson()
 		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
 	FJsonSerializer::Serialize(Root, Writer);
 	return Json;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Whisper Ops: gameplay component + remote Signal Route
+// -------------------------------------------------------------------------------------------------
+
+void UCNCompanionSubsystem::RegisterWhisperOps(UCNWhisperOpsComponent* Component)
+{
+	if (!Component) return;
+
+	WhisperOps = Component;
+	WhisperAbilityHandler.BindUObject(Component, &UCNWhisperOpsComponent::HandleAbility);
+	UE_LOG(LogCNHacking, Log, TEXT("Companion: Whisper Ops bound to %s"), *GetNameSafe(Component->GetOwner()));
+}
+
+void UCNCompanionSubsystem::UnregisterWhisperOps(UCNWhisperOpsComponent* Component)
+{
+	if (!Component || WhisperOps.Get() != Component) return;
+
+	WhisperOps.Reset();
+	WhisperAbilityHandler.Unbind();
+}
+
+bool UCNCompanionSubsystem::StartRemoteRoute(ATerminal* Terminal, FString& OutReason)
+{
+	if (!Terminal)
+	{
+		OutReason = TEXT("target");
+		return false;
+	}
+	if (Terminal->bIsHacked)
+	{
+		OutReason = TEXT("hacked");
+		return false;
+	}
+	if (bHackActive)
+	{
+		// Kaelen is on a terminal, or Whisper already runs a route.
+		OutReason = TEXT("busy");
+		return false;
+	}
+
+	const FHackingProtocolRow Protocol = Terminal->GetProtocolData();
+
+	bRemoteRoute = true;
+	bHackActive = true;
+	HackTitle = Protocol.ProtocolTitle;
+	HackSequence.Reset();
+	HackStep = 0;
+	HackTerminal = Terminal;
+	LastResult = TEXT("none");
+	ClearRoutePuzzle();
+	StartRoutePuzzle(Protocol); // Remote hacks always use Signal Route, whatever PuzzleType says.
+
+	if (!bRouteActive)
+	{
+		bRemoteRoute = false;
+		bHackActive = false;
+		HackTerminal.Reset();
+		OutReason = TEXT("error");
+		return false;
+	}
+
+	PushEvent(FName("hack_start"), Protocol.ProtocolTitle.ToString(), Terminal);
+	UE_LOG(LogCNHacking, Log, TEXT("Companion: Whisper remote route on %s"), *GetNameSafe(Terminal));
+	return true;
+}
+
+void UCNCompanionSubsystem::CancelRemoteRoute()
+{
+	if (bRemoteRoute)
+	{
+		EndRemoteRoute(false);
+	}
+}
+
+void UCNCompanionSubsystem::EndRemoteRoute(bool bBreached)
+{
+	if (!bRemoteRoute) return;
+
+	LastResult = bBreached ? TEXT("breached") : TEXT("aborted");
+	++ResultSerial;
+	PushEvent(FName("hack_result"), LastResult, HackTerminal.Get());
+
+	bRemoteRoute = false;
+	bHackActive = false;
+	HackSequence.Reset();
+	HackStep = 0;
+	HackTerminal.Reset();
+	ClearRoutePuzzle();
+	++Revision;
+
+	UE_LOG(LogCNHacking, Log, TEXT("Companion: remote route %s"), *LastResult);
+	OnRemoteRouteEnded.Broadcast(bBreached);
 }
 
 #undef LOCTEXT_NAMESPACE
