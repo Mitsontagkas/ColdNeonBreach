@@ -17,6 +17,7 @@
 class IHttpRouter;
 class UTacticalComponent;
 class UBiometricsComponent;
+class UCNWhisperOpsComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnCNCompanionStatusChanged, bool, bListening, FText, Url, FText, PairCode, bool, bPhoneConnected);
 
@@ -69,6 +70,10 @@ struct FCNWhisperAbilityRequest
 
 	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
 	bool bHasLocation = false;
+
+	/** Free argument (?arg=, letters/digits, max 32), e.g. the counter-hack code. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Companion")
+	FString Arg;
 };
 
 /** Answer of the gameplay side to an ability request. Reason is a short code for the phone ("cooldown", "trace", ...). */
@@ -80,6 +85,9 @@ struct FCNWhisperAbilityResult
 
 /** Native handler for POST /ability. Bound by the Whisper Ops gameplay component (step 2). */
 DECLARE_DELEGATE_RetVal_OneParam(FCNWhisperAbilityResult, FCNWhisperAbilityHandler, const FCNWhisperAbilityRequest& /*Request*/);
+
+/** Whisper's remote Signal Route ended: true = terminal breached, false = aborted. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnCNRemoteRouteEnded, bool /*bBreached*/);
 
 /** Blueprint hook for POST /ability, used only while no native handler is bound (prototyping). */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperAbilityRequested, const FCNWhisperAbilityRequest&, Request);
@@ -174,6 +182,27 @@ public:
 	/** Actor behind a map id, or null if unknown / destroyed. */
 	AActor* FindMapActor(int32 MapId) const;
 
+	// --- Whisper Ops: gameplay component link ---
+
+	/** Binds WhisperAbilityHandler to the component and adds its "whisper" block to /state. */
+	void RegisterWhisperOps(UCNWhisperOpsComponent* Component);
+	void UnregisterWhisperOps(UCNWhisperOpsComponent* Component);
+
+	// --- Whisper Ops: remote Signal Route (Whisper opens a door without Kaelen at the terminal) ---
+
+	/** Starts a Signal Route on the phone for Terminal. False + OutReason ("hacked", "busy") if it cannot. */
+	bool StartRemoteRoute(ATerminal* Terminal, FString& OutReason);
+
+	/** Aborts the remote Signal Route, if any (blackout, phone abort). */
+	void CancelRemoteRoute();
+
+	bool IsRemoteRouteActive() const { return bRemoteRoute; }
+
+	/** Whisper's own route touched ICE (Trace, not Kaelen's BPM). */
+	FSimpleMulticastDelegate OnRemoteRouteIce;
+
+	FOnCNRemoteRouteEnded OnRemoteRouteEnded;
+
 private:
 	// --- HTTP ---
 	bool HandleRequest(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete, ECNCompanionRoute Route);
@@ -258,4 +287,10 @@ private:
 	FBox2D MapBounds = FBox2D(ForceInit);
 	FString CachedMapJson;
 	double CachedMapTime = -1000.0;
+
+	// --- Whisper Ops: gameplay ---
+	TWeakObjectPtr<UCNWhisperOpsComponent> WhisperOps;
+	/** The active Signal Route belongs to Whisper (remote), not to Kaelen's terminal hack. */
+	bool bRemoteRoute = false;
+	void EndRemoteRoute(bool bBreached);
 };
