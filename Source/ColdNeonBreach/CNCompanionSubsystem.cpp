@@ -10,6 +10,7 @@
 #include "StateAIController.h"
 #include "BlastDoor.h"
 #include "HidingSpot.h"
+#include "CNSecurityCamera.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "EngineUtils.h"
 #include "HttpServerModule.h"
@@ -1149,6 +1150,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 	TArray<TSharedPtr<FJsonValue>> DoorsJson;
 	TArray<TSharedPtr<FJsonValue>> TerminalsJson;
 	TArray<TSharedPtr<FJsonValue>> HidesJson;
+	TArray<TSharedPtr<FJsonValue>> CamerasJson;
 	bool bPlayerHidden = false;
 
 	if (World)
@@ -1225,6 +1227,25 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			HidesJson.Add(MakeShared<FJsonValueObject>(HideJson));
 			AddPoint(Location);
 		}
+
+		// Security cameras (Whisper Ops step 3): live view direction and state for the phone map.
+		for (TActorIterator<ACNSecurityCamera> It(World); It; ++It)
+		{
+			ACNSecurityCamera* Camera = *It;
+			const FVector Location = Camera->GetActorLocation();
+			const TSharedRef<FJsonObject> CameraJson = MakeShared<FJsonObject>();
+			CameraJson->SetNumberField(TEXT("id"), GetMapId(Camera));
+			CNCompanion::SetInt(CameraJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(CameraJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(CameraJson, TEXT("yaw"), Camera->GetViewYaw());
+			CNCompanion::SetInt(CameraJson, TEXT("cone"), Camera->ViewHalfAngle);
+			CNCompanion::SetInt(CameraJson, TEXT("range"), Camera->ViewDistance);
+			CameraJson->SetStringField(TEXT("state"), ACNSecurityCamera::StateCode(Camera->GetCameraState()));
+			CNCompanion::SetInt(CameraJson, TEXT("det"), Camera->GetDetection() * 100.0f);
+			CameraJson->SetNumberField(TEXT("left"), FMath::RoundToDouble(Camera->GetLoopTimeLeft() * 10.0) / 10.0);
+			CamerasJson.Add(MakeShared<FJsonValueObject>(CameraJson));
+			AddPoint(Location);
+		}
 	}
 
 	if (PlayerJson.IsValid())
@@ -1236,6 +1257,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 	Root->SetArrayField(TEXT("doors"), DoorsJson);
 	Root->SetArrayField(TEXT("terminals"), TerminalsJson);
 	Root->SetArrayField(TEXT("hides"), HidesJson);
+	Root->SetArrayField(TEXT("cameras"), CamerasJson);
 
 	// Grow-only bounds (padded) so the phone can scale the map without it jumping around.
 	TArray<TSharedPtr<FJsonValue>> BoundsJson;

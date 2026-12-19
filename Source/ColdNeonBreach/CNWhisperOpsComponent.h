@@ -36,11 +36,14 @@ enum class ECNWhisperTarget : uint8
 	/** A terminal from GET /map (?target=<id>). */
 	Terminal,
 	/** A world point (?x=&y=), or any map actor's position (?target=<id>). */
-	Point
+	Point,
+	/** A security camera from GET /map (?target=<id>). */
+	Camera
 };
 
 /**
  * Tuning of one Whisper ability. Row name = ability name sent by the phone ("ping", "distract", "door", "loop").
+ * "loop" always targets a camera (a row left on Target None is read as Camera).
  * Rows missing from the DataTable fall back to the built-in defaults. Rows with a name C++ does not know are
  * still validated (cooldown, Trace, target) and then handed to Blueprint through OnWhisperAbilityUsed.
  */

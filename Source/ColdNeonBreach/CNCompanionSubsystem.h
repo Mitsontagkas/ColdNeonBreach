@@ -103,7 +103,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperAbilityRequested, const 
  * Whisper Ops protocol (GDD 12.5 step 1):
  *  - GET /state?since=<seq> also returns "epoch", "seq" and the queued events newer than <seq>.
  *  - POST /ability?name=<ability>[&target=<map id>][&x=<cm>&y=<cm>] asks the game to run a Whisper ability.
- *  - GET /map returns the schematic map (player, enemies + vision cones, doors, terminals, hiding spots).
+ *  - GET /map returns the schematic map (player, enemies + vision cones, doors, terminals, hiding spots, security cameras).
  *    The phone polls it at ~5 Hz; the server rebuilds it at most every MapCacheSeconds. The game stays the authority: it generates the puzzle, validates every move
  * and completes or penalises the hack through UTacticalComponent. The keyboard key sequence keeps
  * working in parallel, so the game never depends on the phone.
