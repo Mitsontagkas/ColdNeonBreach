@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "CNMessageSubsystem.h"
+#include "CNDialogueSubsystem.h"
 #include "BiometricsHUDWidget.generated.h"
 
 class UBiometricsComponent;
@@ -32,7 +33,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HUD|Actions")
 	void RestartCurrentLevel();
 
-	/** True once both player components, the message subsystem and the companion subsystem are bound. */
+	/** True once both player components and the message, companion and dialogue subsystems are bound. */
 	UFUNCTION(BlueprintPure, Category = "HUD|References")
 	bool IsFullyBound() const;
 
@@ -55,6 +56,9 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNCompanionSubsystem> CompanionSubsystem = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UCNDialogueSubsystem> DialogueSubsystem = nullptr;
 
 	/** How often (seconds) to retry binding while the pawn/components are not available yet. */
 	UPROPERTY(EditDefaultsOnly, Category = "HUD|Binding", meta = (ClampMin = "0.05"))
@@ -99,6 +103,17 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Companion Status Changed"))
 	void BP_OnCompanionStatusChanged(bool bListening, const FText& Url, const FText& PairCode, bool bPhoneConnected);
 
+	/**
+	 * A dialogue line started (UCNDialogueSubsystem). Show "SpeakerName: Text" in Txt_Subtitle.
+	 * A new line simply replaces the old one; On Dialogue Line Finished hides it.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Dialogue Line"))
+	void BP_OnDialogueLine(ECNSpeaker Speaker, const FText& SpeakerName, const FText& Text, float Duration);
+
+	/** The dialogue line ended or was cut (blackout): hide the subtitle. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Dialogue Line Finished"))
+	void BP_OnDialogueLineFinished();
+
 private:
 	FTimerHandle BindRetryTimer;
 
@@ -106,6 +121,7 @@ private:
 	void TryBindToPlayerComponents();
 	void TryBindToMessageSubsystem();
 	void TryBindToCompanionSubsystem();
+	void TryBindToDialogueSubsystem();
 	void UnbindAll();
 
 	// Delegate handlers (UFUNCTION so AddDynamic can bind them). They only forward to the BP events.
@@ -132,4 +148,10 @@ private:
 
 	UFUNCTION()
 	void HandleCompanionStatusChanged(bool bListening, FText Url, FText PairCode, bool bPhoneConnected);
+
+	UFUNCTION()
+	void HandleDialogueLineStarted(ECNSpeaker Speaker, FText SpeakerName, FText Text, float Duration);
+
+	UFUNCTION()
+	void HandleDialogueLineFinished();
 };

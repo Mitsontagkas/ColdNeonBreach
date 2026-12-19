@@ -7,6 +7,7 @@
 // Contract with UCNCompanionSubsystem (all with ?code=<pairing code>):
 //   GET /state?since=<seq>, POST /input?digit=1-4, POST /rotate?x=&y=,
 //   GET /map (live schematic map, tap targeting), POST /ability?name=&target=&arg= (Whisper Ops abilities, counter-hack, abort).
+//   Events "say" (speaker|NAME|seconds|audiofile|subtitle) and "say_cut" drive the dialogue subtitle (step 4).
 
 namespace
 {
@@ -161,6 +162,12 @@ svg.shake{animation:shk .25s}
 #toast.ok{background:var(--bg);color:var(--ink);border:2px solid var(--ink)}
 #toast.ok:before{content:"\2713  "}
 #result h1.win{color:var(--ink);background:var(--bg);box-shadow:0 0 0 6px var(--bg),0 0 0 8px var(--ink)}
+#say{position:fixed;left:10px;right:10px;bottom:34px;z-index:44;background:var(--bg);box-shadow:0 -10px 18px var(--bg);border:1px solid var(--line);border-left:3px solid var(--ink);padding:9px 12px 10px;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;pointer-events:none}
+#say.on{opacity:1;transform:none}
+#say.k{border-left:4px double var(--ash)}
+#sayWho{font-size:10px;letter-spacing:.3em;color:var(--dim);margin-bottom:5px}
+#sayWho b{color:var(--ink);font-weight:700}
+#sayTxt{font-size:14px;line-height:1.45;color:var(--ink);letter-spacing:.02em;min-height:1.45em}
 footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);padding-top:8px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -170,7 +177,8 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
  <div id="lost">CARRIER LOST. RETRYING...</div>
 
  <section id="sPair" class="screen">
-  <div class="stamp">RESTRICTED</div>
+)CNHTML",
+R"CNHTML(  <div class="stamp">RESTRICTED</div>
   <h1>IDENTIFY DEVICE</h1>
   <div class="sub">ENTER THE 4-DIGIT CODE<br>SHOWN ON THE TERMINAL HUD</div>
   <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
@@ -182,8 +190,7 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
   <div id="linkState"><b>LINK ESTABLISHED</b></div>
   <div class="row" id="trRow"><span>TRACE</span><div class="bar"><div id="trFill"></div></div><span id="trVal">0</span></div>
   <div id="abil"></div>
-)CNHTML",
-R"CNHTML(  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
+  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
   <div id="noOps" class="sub">AWAITING TERMINAL BREACH...<br>KEEP THIS SCREEN OPEN.<br>THE MINISTRY IS LISTENING.</div>
   <div id="feed"></div>
  </section>
@@ -216,6 +223,7 @@ R"CNHTML(  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LI
 <div id="result"><h1 id="resTitle"></h1><div class="sub" id="resSub"></div></div>
 <div id="black"><h1>NO SIGNAL</h1><div class="sub" id="blackSub"></div></div>
 <div id="toast"></div>
+<div id="say"><div id="sayWho"></div><div id="sayTxt"></div></div>
 
 <script>
 (function(){
@@ -225,7 +233,7 @@ var NS="http://www.w3.org/2000/svg";
 var code=localStorage.getItem("cnCode")||"";
 var last=null, pending=0, polling=false, boardKey="", turns=[], tileEls=[], srcEl=null, tgtEl=null;
 var seen={alert:-1,glitch:-1,result:-1};
-var evEpoch=0,evSince=0,feed=[],abilKey="",armed=null,armT=0,map=null,mapBusy=false,mapU=1,tapMark=null,revKey="",revIn="",toastT=0,evLive=false,winT=0;
+var evEpoch=0,evSince=0,feed=[],abilKey="",armed=null,armT=0,map=null,mapBusy=false,mapU=1,tapMark=null,revKey="",revIn="",toastT=0,evLive=false,winT=0,sayT=0,sayTy=0;
 
 function show(id){["sPair","sIdle","sHack","sRev"].forEach(function(s){$(s).classList.toggle("show",s===id)})}
 function vib(ms){if(navigator.vibrate){try{navigator.vibrate(ms)}catch(e){}}}
@@ -324,6 +332,19 @@ function win(msg){toast(msg,false,true);vib([30,40,30])}
 function banner(title,sub,cls){$("resTitle").textContent=title;$("resTitle").className=cls;$("resSub").textContent=sub;$("result").classList.add("show");clearTimeout(winT);winT=setTimeout(function(){$("result").classList.remove("show")},2200)}
 var OKTXT={ping:"TARGET MARKED",distract:"NOISE PLANTED",door:"LINE OPEN // ROUTE THE SIGNAL",loop:"CAMERA LOOPED",abort:"ROUTE DROPPED"};
 
+/* Dialogue subtitle (step 4). "say" text = speaker|NAME|seconds|audiofile|subtitle. TX = Whisper (you), RX = the others. */
+function say(t){
+ var p=t.split("|");if(p.length<5){return}
+ var who=p[0],dur=parseFloat(p[2])||3,txt=p.slice(4).join("|"),w=$("sayWho"),el=$("sayTxt"),nb=document.createElement("b"),i=0;
+ $("say").className=(who==="whisper"?"w":"k")+" on";
+ w.textContent=who==="whisper"?"TX // ":"RX // ";nb.textContent=p[1];w.appendChild(nb);
+ clearInterval(sayTy);el.textContent="";
+ var step=Math.max(12,Math.min(40,dur*600/Math.max(1,txt.length)));
+ sayTy=setInterval(function(){i+=1;el.textContent=txt.slice(0,i);if(i>=txt.length){clearInterval(sayTy)}},step);
+ clearTimeout(sayT);sayT=setTimeout(sayOff,dur*1000+300);
+}
+function sayOff(){clearInterval(sayTy);clearTimeout(sayT);$("say").classList.remove("on")}
+
 function events(s){
  if(s.epoch===undefined||!s.events){return}
  if(s.epoch!==evEpoch){evEpoch=s.epoch;evSince=0;evLive=false;feed=[];drawFeed();return}
@@ -332,6 +353,7 @@ function events(s){
  (s.events||[]).forEach(function(e){
   if(e.seq<=evSince){return}
   evSince=e.seq;
+  if(e.type==="say"||e.type==="say_cut"){if(live){if(e.type==="say"){say(e.text||"")}else{sayOff()}}return}
   var f=EVTXT[e.type],txt=f?f(e.text||""):(e.type.toUpperCase()+(e.text?" "+e.text:""));
   feed.unshift({t:txt,w:!!EVWARN[e.type]});
   if(!live){return}
@@ -375,7 +397,8 @@ function drawOps(s){
  w.abilities.forEach(function(a,i){
   var b=box.children[i];if(!b){return}
   b.children[0].textContent=a.label;
-  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
+)CNHTML",
+R"CNHTML(  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
   b.disabled=!a.on||a.left>0;
  });
 }
@@ -411,8 +434,7 @@ function mapOn(){return !!(last&&last.whisper)&&$("sIdle").classList.contains("s
 function pollMap(){
  if(mapBusy||!mapOn()){return}
  mapBusy=true;
-)CNHTML",
-R"CNHTML( api("/map").then(function(m){map=m;drawMap();if(armed){armUi()}}).catch(function(){}).then(function(){mapBusy=false});
+ api("/map").then(function(m){map=m;drawMap();if(armed){armUi()}}).catch(function(){}).then(function(){mapBusy=false});
 }
 
 /* World (X forward/north, Y right/east) to SVG: x = Y, y = -X. UE yaw 0 = +X, 90 = +Y. */

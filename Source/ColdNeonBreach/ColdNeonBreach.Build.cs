@@ -27,7 +27,9 @@ public class ColdNeonBreach : ModuleRules
 			// Phone companion web server for the hacking minigame (UCNCompanionSubsystem)
 			"HTTPServer",
 			"Json",
-			"Sockets"
+			"Sockets",
+			// Dialogue triggers (UCNDialogueSubsystem, DT_Dialogue)
+			"GameplayTags"
         });
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

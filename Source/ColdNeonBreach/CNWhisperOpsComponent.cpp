@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "CNWhisperOpsComponent.h"
+#include "CNDialogueSubsystem.h"
 #include "CNCompanionSubsystem.h"
 #include "CNMessageSubsystem.h"
 #include "ColdNeonBreach.h"
@@ -165,6 +166,12 @@ UCNWhisperOpsComponent::UCNWhisperOpsComponent()
 void UCNWhisperOpsComponent::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Dialogue (step 4) works without the phone too.
+	if (UCNDialogueSubsystem* Dialogue = UCNDialogueSubsystem::Get(this))
+	{
+		Dialogue->Configure(DialogueTable, RadioVoiceSound);
+	}
 
 	UCNCompanionSubsystem* Subsystem = UCNCompanionSubsystem::Get(this);
 	Companion = Subsystem;

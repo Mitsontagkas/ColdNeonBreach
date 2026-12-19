@@ -933,7 +933,8 @@ int32 UCNCompanionSubsystem::PushEvent(FName Type, const FString& Text, AActor* 
 	Event.Seq = NextEventSeq++;
 	Event.Time = FPlatformTime::Seconds() - StartTime;
 	Event.Type = Type;
-	Event.Text = Text.Left(160);
+	// Dialogue lines ("say") carry speaker, duration, audio file and subtitle, so they get more room.
+	Event.Text = Text.Left(Type == FName("say") ? 400 : 160);
 	Event.SubjectId = GetMapId(Subject);
 
 	if (Events.Num() >= CNCompanion::MaxQueuedEvents)
@@ -942,8 +943,12 @@ int32 UCNCompanionSubsystem::PushEvent(FName Type, const FString& Text, AActor* 
 	}
 	Events.Add(MoveTemp(Event));
 
-	UE_LOG(LogCNHacking, Verbose, TEXT("Companion: event %d %s \"%s\""), Events.Last().Seq, *Type.ToString(), *Events.Last().Text);
-	return Events.Last().Seq;
+	const int32 Seq = Events.Last().Seq;
+	UE_LOG(LogCNHacking, Verbose, TEXT("Companion: event %d %s \"%s\""), Seq, *Type.ToString(), *Events.Last().Text);
+
+	// Listeners may push events of their own (dialogue -> "say"), so nothing below may touch Events.
+	OnEventPushed.Broadcast(Type, Text, Subject);
+	return Seq;
 }
 
 // -------------------------------------------------------------------------------------------------
