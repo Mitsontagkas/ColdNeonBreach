@@ -6,6 +6,7 @@
 #include "ColdNeonBreach.h"
 #include "StateAIController.h"
 #include "Terminal.h"
+#include "CNSecurityCamera.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Perception/AISense_Hearing.h"
@@ -48,8 +49,7 @@ namespace CNWhisper
 			Result.Add(Ping,     MakeRow(LOCTEXT("Ping", "PING"),         ECNWhisperTarget::Enemy,    6.0f,  8.0f, 8.0f, 0.0f));
 			Result.Add(Distract, MakeRow(LOCTEXT("Distract", "DISTRACT"), ECNWhisperTarget::Point,    12.0f, 12.0f, 0.0f, 1500.0f));
 			Result.Add(Door,     MakeRow(LOCTEXT("Door", "BREACH DOOR"),  ECNWhisperTarget::Terminal, 20.0f, 15.0f, 0.0f, 0.0f));
-			// Security cameras arrive in step 3; until then the loop is listed but disabled.
-			Result.Add(Loop,     MakeRow(LOCTEXT("Loop", "LOOP CAMERA"),  ECNWhisperTarget::None,     15.0f, 10.0f, 10.0f, 0.0f, false));
+			Result.Add(Loop,     MakeRow(LOCTEXT("Loop", "LOOP CAMERA"),  ECNWhisperTarget::Camera,   15.0f, 10.0f, 10.0f, 0.0f));
 			// Not shown as buttons: the counter-hack and the remote-route abort.
 			Result.Add(Counter,  MakeRow(LOCTEXT("Counter", "COUNTER"),   ECNWhisperTarget::None,     0.0f,  0.0f, 0.0f, 0.0f));
 			Result.Add(Abort,    MakeRow(LOCTEXT("Abort", "ABORT"),       ECNWhisperTarget::None,     0.0f,  0.0f, 0.0f, 0.0f));
@@ -81,8 +81,15 @@ namespace CNWhisper
 		case ECNWhisperTarget::Enemy:    return TEXT("enemy");
 		case ECNWhisperTarget::Terminal: return TEXT("terminal");
 		case ECNWhisperTarget::Point:    return TEXT("point");
+		case ECNWhisperTarget::Camera:   return TEXT("camera");
 		default:                         return TEXT("none");
 		}
+	}
+
+	/** The loop always needs a camera, even from a DataTable row made before cameras existed (Target None). */
+	static ECNWhisperTarget EffectiveTarget(FName Ability, const FCNWhisperAbilityRow& Row)
+	{
+		return (Ability == Loop && Row.Target == ECNWhisperTarget::None) ? ECNWhisperTarget::Camera : Row.Target;
 	}
 
 	static AStateAIController* GetEnemyController(AActor* Actor)
@@ -500,7 +507,7 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 	// Resolve and validate the target.
 	AActor* Target = Request.Target;
 	FVector Location = Request.Location;
-	switch (Row->Target)
+	switch (CNWhisper::EffectiveTarget(Request.Ability, *Row))
 	{
 	case ECNWhisperTarget::Enemy:
 	{
@@ -514,6 +521,14 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 		const ATerminal* Terminal = Cast<ATerminal>(Target);
 		if (!Terminal) return Deny(TEXT("target"));
 		if (Terminal->bIsHacked) return Deny(TEXT("hacked"));
+		Location = Target->GetActorLocation();
+		break;
+	}
+	case ECNWhisperTarget::Camera:
+	{
+		const ACNSecurityCamera* Camera = Cast<ACNSecurityCamera>(Target);
+		if (!Camera || Camera->GetCameraState() == ECNCameraState::Disabled) return Deny(TEXT("target"));
+		if (Camera->IsLooped()) return Deny(TEXT("looped"));
 		Location = Target->GetActorLocation();
 		break;
 	}
@@ -554,7 +569,9 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 	}
 	else if (Request.Ability == CNWhisper::Loop)
 	{
-		return Deny(TEXT("nocamera")); // Step 3 (ACNSecurityCamera).
+		ACNSecurityCamera* Camera = Cast<ACNSecurityCamera>(Target);
+		if (!Camera || !Camera->StartLoop(Row->Duration)) return Deny(TEXT("target"));
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("LoopStarted", "WHISPER: CAMERA IS ON A LOOP. GO."), ECNMessageSeverity::Info, 3.0f);
 	}
 	// Any other row: validated here, implemented in Blueprint through OnWhisperAbilityUsed.
 
@@ -664,7 +681,7 @@ void UCNWhisperOpsComponent::WriteStateJson(const TSharedRef<FJsonObject>& Out) 
 		const TSharedRef<FJsonObject> AbilityJson = MakeShared<FJsonObject>();
 		AbilityJson->SetStringField(TEXT("name"), Name.ToString());
 		AbilityJson->SetStringField(TEXT("label"), Row->Label.IsEmpty() ? Name.ToString().ToUpper() : Row->Label.ToString());
-		AbilityJson->SetStringField(TEXT("target"), CNWhisper::TargetCode(Row->Target));
+		AbilityJson->SetStringField(TEXT("target"), CNWhisper::TargetCode(CNWhisper::EffectiveTarget(Name, *Row)));
 		AbilityJson->SetNumberField(TEXT("cost"), FMath::RoundToInt(Row->TraceCost));
 		AbilityJson->SetNumberField(TEXT("cd"), CNWhisper::Round1(Row->Cooldown));
 		AbilityJson->SetNumberField(TEXT("left"), CNWhisper::Round1(GetCooldownLeft(Name)));
