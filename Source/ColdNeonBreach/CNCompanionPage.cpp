@@ -129,6 +129,9 @@ svg.shake{animation:shk .25s}
 #toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;font-size:12px;letter-spacing:.2em;font-weight:700;opacity:0;transition:opacity .3s;z-index:46;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1;transition:none}
 #toast.bad{background:var(--red);color:var(--ink)}
+#toast.ok{background:var(--bg);color:var(--ink);border:2px solid var(--ink)}
+#toast.ok:before{content:"\2713  "}
+#result h1.win{color:var(--ink);background:var(--bg);box-shadow:0 0 0 6px var(--bg),0 0 0 8px var(--ink)}
 footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);padding-top:8px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -192,12 +195,12 @@ var NS="http://www.w3.org/2000/svg";
 var code=localStorage.getItem("cnCode")||"";
 var last=null, pending=0, polling=false, boardKey="", turns=[], tileEls=[], srcEl=null, tgtEl=null;
 var seen={alert:-1,glitch:-1,result:-1};
-var evEpoch=0,evSince=0,feed=[],abilKey="",picking=null,pickTimer=0,revKey="",revIn="",toastT=0;
+)CNHTML",
+R"CNHTML(var evEpoch=0,evSince=0,feed=[],abilKey="",picking=null,pickTimer=0,revKey="",revIn="",toastT=0,evLive=false,winT=0;
 
 function show(id){["sPair","sIdle","sHack","sRev"].forEach(function(s){$(s).classList.toggle("show",s===id)})}
 function vib(ms){if(navigator.vibrate){try{navigator.vibrate(ms)}catch(e){}}}
-)CNHTML",
-R"CNHTML(function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs){e.setAttribute(k,attrs[k])}if(parent){parent.appendChild(e)}return e}
+function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs){e.setAttribute(k,attrs[k])}if(parent){parent.appendChild(e)}return e}
 
 function api(path,method){
  return fetch(path+(path.indexOf("?")<0?"?":"&")+"code="+encodeURIComponent(code),{method:method||"GET",cache:"no-store"})
@@ -233,11 +236,7 @@ function feedback(s){
  if(seen.glitch>=0&&s.glitch>seen.glitch){var b=$("board");b.classList.remove("shake");void b.getBoundingClientRect();b.classList.add("shake");vib(40)}
  if(seen.result>=0&&s.resultSerial>seen.result&&s.result!=="none"){
    var ok=s.result==="breached";
-   $("resTitle").textContent=ok?"ACCESS GRANTED":"BREACH ABORTED";
-   $("resTitle").className=ok?"ok":"bad";
-   $("resSub").textContent=ok?"FILE UNSEALED":"CONNECTION SEVERED";
-   $("result").classList.add("show");vib(ok?[60,40,200]:200);
-   setTimeout(function(){$("result").classList.remove("show")},2200);
+   banner(ok?"ACCESS GRANTED":"BREACH ABORTED",ok?"DOOR UNSEALED":"CONNECTION SEVERED",ok?"ok":"bad");vib(ok?[60,40,200]:200);
  }
  seen.alert=s.alert;seen.glitch=s.glitch;seen.result=s.resultSerial;
 }
@@ -290,18 +289,26 @@ var REASON={cooldown:"RECHARGING",busy:"LINE BUSY",target:"TARGET LOST",hacked:"
  blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
  wrong:"WRONG SIGNATURE",nohack:"NOTHING TO ABORT",unknown:"UNKNOWN COMMAND",error:"RELAY ERROR"};
 
-function toast(msg,bad){var t=$("toast");t.textContent=msg;t.classList.toggle("bad",!!bad);t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove("on")},1600)}
+function toast(msg,bad,ok){var t=$("toast");t.textContent=msg;t.classList.toggle("bad",!!bad);t.classList.toggle("ok",!!ok);t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove("on")},ok?2200:1600)}
+function win(msg){toast(msg,false,true);vib([30,40,30])}
+function banner(title,sub,cls){$("resTitle").textContent=title;$("resTitle").className=cls;$("resSub").textContent=sub;$("result").classList.add("show");clearTimeout(winT);winT=setTimeout(function(){$("result").classList.remove("show")},2200)}
+var OKTXT={ping:"TARGET MARKED",distract:"NOISE PLANTED",door:"LINE OPEN // ROUTE THE SIGNAL",loop:"CAMERA LOOPED",abort:"ROUTE DROPPED"};
 
 function events(s){
  if(s.epoch===undefined||!s.events){return}
- if(s.epoch!==evEpoch){evEpoch=s.epoch;evSince=0;feed=[];drawFeed();return}
+ if(s.epoch!==evEpoch){evEpoch=s.epoch;evSince=0;evLive=false;feed=[];drawFeed();return}
+ var live=evLive;evLive=true;
  if(s.dropped){feed.unshift({t:"... RECORDS LOST ...",w:true})}
  (s.events||[]).forEach(function(e){
   if(e.seq<=evSince){return}
   evSince=e.seq;
   var f=EVTXT[e.type],txt=f?f(e.text||""):(e.type.toUpperCase()+(e.text?" "+e.text:""));
   feed.unshift({t:txt,w:!!EVWARN[e.type]});
+  if(!live){return}
   if(e.type==="reverse_start"){vib([200,80,200,80,200])}
+  else if(e.type==="counter_ok"){banner("TRACE SHAKEN","LINK SECURE // YOU'RE A GHOST","win");vib([60,40,60,40,200])}
+  else if(e.type==="blackout_end"){banner("CARRIER RESTORED","WHISPER BACK ON THE LINE","win");vib([60,40,200])}
+  else if(e.type==="trace_down"){win("KAELEN CUT TRACE -"+(e.text||"0"))}
   else if(e.type==="blackout_start"){vib(600)}
   else if(e.type==="counter_fail"){var fl=$("flash");fl.classList.add("on");setTimeout(function(){fl.classList.remove("on")},60);vib(150)}
  });
@@ -383,7 +390,7 @@ function loadPick(){
 function send(name,extra){
  vib(20);
  return api("/ability?name="+encodeURIComponent(name)+extra,"POST").then(function(r){
-  if(r.ok){toast("EXECUTED")}else{toast(REASON[r.reason]||String(r.reason||"DENIED").toUpperCase(),true)}
+  if(r.ok){if(name!=="counter"){win(OKTXT[name]||"EXECUTED")}}else{toast(REASON[r.reason]||String(r.reason||"DENIED").toUpperCase(),true)}
   return r;
  }).catch(function(){toast("NO CARRIER",true)});
 }
@@ -419,7 +426,8 @@ function revPress(d){
 
 function drawChips(seq,step){
  var c=$("chips");c.innerHTML="";
- (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
+)CNHTML",
+R"CNHTML( (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
 }
 
 function wire(type,g){
@@ -438,8 +446,7 @@ function buildBoard(p){
   var x=i%n,y=Math.floor(i/n),t=p.tiles[i],type=t.charAt(0);
   var g=el("g",{"class":"tile"+(type==="X"?" ice":""),transform:"translate("+(x*100)+" "+(y*100)+")"},svg);
   el("rect",{"class":"bg",x:3,y:3,width:94,height:94,rx:8},g);
-)CNHTML",
-R"CNHTML(  if(type==="X"){el("rect",{"class":"bar",x:14,y:28,width:72,height:9},g);el("rect",{"class":"bar",x:14,y:64,width:50,height:9},g);var tx=el("text",{x:50,y:56,"text-anchor":"middle"},g);tx.textContent="ICE";tileEls.push({g:g,w:null,ice:true});turns.push(0);continue}
+  if(type==="X"){el("rect",{"class":"bar",x:14,y:28,width:72,height:9},g);el("rect",{"class":"bar",x:14,y:64,width:50,height:9},g);var tx=el("text",{x:50,y:56,"text-anchor":"middle"},g);tx.textContent="ICE";tileEls.push({g:g,w:null,ice:true});turns.push(0);continue}
   var w=el("g",{"class":"wire"},g);wire(type,w);
   (function(cx,cy){g.addEventListener("pointerdown",function(ev){ev.preventDefault();tap(cx,cy)})})(x,y);
   tileEls.push({g:g,w:w,ice:false});turns.push(-1);
