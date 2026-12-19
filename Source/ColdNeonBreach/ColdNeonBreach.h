@@ -15,6 +15,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogCNHacking, Log, All);  // Terminals, blast doors,
 DECLARE_LOG_CATEGORY_EXTERN(LogCNGadgets, Log, All);  // EMP decoy and pickups
 DECLARE_LOG_CATEGORY_EXTERN(LogCNPhysics, Log, All);  // Constrained props (lamp, sign, chained door), impact noise
 DECLARE_LOG_CATEGORY_EXTERN(LogCNDialogue, Log, All); // Kaelen / Whisper dynamic dialogue (UCNDialogueSubsystem)
+DECLARE_LOG_CATEGORY_EXTERN(LogCNGame, Log, All);     // Checkpoints, fail states, respawn
 
 /** Custom trace channel for hitscan weapons (Project Settings > Collision > "Weapon").
  *  Default response is Block; Pawn/CharacterCapsule/Ragdoll ignore it, so traces reach the

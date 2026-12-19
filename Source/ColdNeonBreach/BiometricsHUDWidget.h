@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "CNMessageSubsystem.h"
 #include "CNDialogueSubsystem.h"
+#include "CNCheckpointSubsystem.h"
 #include "BiometricsHUDWidget.generated.h"
 
 class UBiometricsComponent;
@@ -29,11 +30,14 @@ class COLDNEONBREACH_API UBiometricsHUDWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	/** Restores Game Only input, hides the cursor and reloads the current level (blackout Restart button). */
+	/**
+	 * Restores Game Only input, hides the cursor and reloads the current level (fail screen Retry button).
+	 * Since S0 the player respawns at the last checkpoint, not at the start of the level.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "HUD|Actions")
 	void RestartCurrentLevel();
 
-	/** True once both player components and the message, companion and dialogue subsystems are bound. */
+	/** True once both player components and the message, companion, dialogue and checkpoint subsystems are bound. */
 	UFUNCTION(BlueprintPure, Category = "HUD|References")
 	bool IsFullyBound() const;
 
@@ -59,6 +63,9 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNDialogueSubsystem> DialogueSubsystem = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UCNCheckpointSubsystem> CheckpointSubsystem = nullptr;
 
 	/** How often (seconds) to retry binding while the pawn/components are not available yet. */
 	UPROPERTY(EditDefaultsOnly, Category = "HUD|Binding", meta = (ClampMin = "0.05"))
@@ -88,7 +95,10 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Hack Minigame Updated"))
 	void BP_OnHackMinigameUpdated(bool bIsActive, const FText& ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex);
 
-	/** Player passed out (BPM too high). Show the blackout panel and switch to UI input here. */
+	/**
+	 * Legacy: player passed out (BPM too high). Since S0 a blackout also fires On Fail State (Cause = Blackout).
+	 * Move the blackout panel to On Fail State and leave this event empty, or the panel shows twice.
+	 */
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Player Passed Out"))
 	void BP_OnPlayerPassedOut();
 
@@ -114,6 +124,14 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Dialogue Line Finished"))
 	void BP_OnDialogueLineFinished();
 
+	/**
+	 * The run ended: Arrest (Enforcer grab), Terminated (Goliath) or Blackout (BPM overload). Show the fail
+	 * panel with Title/Subtitle, switch to UI input, and call Restart Current Level from its Retry button.
+	 * FailCount = how many times this cause happened since the current checkpoint (1 = first time), for hints.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Fail State"))
+	void BP_OnFailState(ECNFailState Cause, const FText& Title, const FText& Subtitle, int32 FailCount);
+
 private:
 	FTimerHandle BindRetryTimer;
 
@@ -122,6 +140,7 @@ private:
 	void TryBindToMessageSubsystem();
 	void TryBindToCompanionSubsystem();
 	void TryBindToDialogueSubsystem();
+	void TryBindToCheckpointSubsystem();
 	void UnbindAll();
 
 	// Delegate handlers (UFUNCTION so AddDynamic can bind them). They only forward to the BP events.
@@ -154,4 +173,7 @@ private:
 
 	UFUNCTION()
 	void HandleDialogueLineFinished();
+
+	UFUNCTION()
+	void HandleFailState(ECNFailState Cause, FText Title, FText Subtitle, int32 FailCount);
 };

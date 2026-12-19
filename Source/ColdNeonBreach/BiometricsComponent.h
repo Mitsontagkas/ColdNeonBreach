@@ -113,6 +113,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Biometrics|Actions")
 	void PassOut();
 
+	/** Takes the player out of play (bHasPassedOut) without the blackout broadcast. Used by Arrest/Terminated. */
+	UFUNCTION(BlueprintCallable, Category = "Biometrics|Actions")
+	void Incapacitate();
+
 private:
 	// Weak so a destroyed AI can never keep the player stuck in the danger zone.
 	TArray<TWeakObjectPtr<UObject>> DangerSources;
