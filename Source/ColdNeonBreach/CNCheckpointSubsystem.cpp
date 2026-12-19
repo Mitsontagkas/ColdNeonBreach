@@ -20,13 +20,13 @@
 
 #define LOCTEXT_NAMESPACE "ColdNeonCheckpoint"
 
-namespace
+namespace CNCheckpointUtil
 {
 	/** Seconds to wait for the checkpoint's sublevels before spawning anyway. */
 	constexpr float SpawnWaitInterval = 0.1f;
 	constexpr float SpawnWaitTimeout = 10.0f;
 
-	const TCHAR* FailName(ECNFailState Cause)
+	const TCHAR* FailStateName(ECNFailState Cause)
 	{
 		switch (Cause)
 		{
@@ -37,56 +37,56 @@ namespace
 		}
 	}
 
-	FString CleanMapName(const UWorld* World)
+	FString CheckpointMapName(const UWorld* World)
 	{
 		return World ? UWorld::RemovePIEPrefix(World->GetMapName()) : FString();
 	}
 
-	UCNCheckpointSubsystem* FromWorld(UWorld* World)
+	UCNCheckpointSubsystem* CheckpointsFromWorld(UWorld* World)
 	{
 		UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
 		return GameInstance ? GameInstance->GetSubsystem<UCNCheckpointSubsystem>() : nullptr;
 	}
 
 #if !UE_BUILD_SHIPPING
-	static FAutoConsoleCommandWithWorld CmdList(
+	static FAutoConsoleCommandWithWorld CmdCheckpointList(
 		TEXT("CN.Checkpoint.List"),
 		TEXT("Logs the current checkpoint and every checkpoint in the loaded levels."),
 		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 		{
-			if (const UCNCheckpointSubsystem* Checkpoints = FromWorld(World))
+			if (const UCNCheckpointSubsystem* Checkpoints = CheckpointsFromWorld(World))
 			{
 				Checkpoints->DebugList(World);
 			}
 		}));
 
-	static FAutoConsoleCommandWithWorldAndArgs CmdGoto(
+	static FAutoConsoleCommandWithWorldAndArgs CmdCheckpointGoto(
 		TEXT("CN.Checkpoint.Goto"),
 		TEXT("Loads every sublevel, makes <Id> the checkpoint and reloads there: CN.Checkpoint.Goto C-CP1"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
-			UCNCheckpointSubsystem* Checkpoints = FromWorld(World);
+			UCNCheckpointSubsystem* Checkpoints = CheckpointsFromWorld(World);
 			if (!Checkpoints || Args.Num() == 0) return;
 			Checkpoints->DebugGoto(World, FName(*Args[0]));
 		}));
 
-	static FAutoConsoleCommandWithWorld CmdClear(
+	static FAutoConsoleCommandWithWorld CmdCheckpointClear(
 		TEXT("CN.Checkpoint.Clear"),
 		TEXT("Forgets the current checkpoint (next reload starts at the PlayerStart)."),
 		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 		{
-			if (UCNCheckpointSubsystem* Checkpoints = FromWorld(World))
+			if (UCNCheckpointSubsystem* Checkpoints = CheckpointsFromWorld(World))
 			{
 				Checkpoints->ClearCheckpoint();
 			}
 		}));
 
-	static FAutoConsoleCommandWithWorldAndArgs CmdFail(
+	static FAutoConsoleCommandWithWorldAndArgs CmdCheckpointFail(
 		TEXT("CN.Fail"),
 		TEXT("Ends the run with a fail state: CN.Fail Arrest | Terminated | Blackout"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
-			UCNCheckpointSubsystem* Checkpoints = FromWorld(World);
+			UCNCheckpointSubsystem* Checkpoints = CheckpointsFromWorld(World);
 			if (!Checkpoints || Args.Num() == 0) return;
 
 			const FString Cause = Args[0];
@@ -150,7 +150,7 @@ void UCNCheckpointSubsystem::HandlePostWorldInit(UWorld* World, const UWorld::In
 	ActiveFail = ECNFailState::None;
 	SpawnWaitElapsed = 0.0f;
 
-	const FString MapName = CleanMapName(World);
+	const FString MapName = CNCheckpointUtil::CheckpointMapName(World);
 	if (FrontEndMaps.Contains(MapName))
 	{
 		if (HasCheckpoint())
@@ -180,7 +180,7 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 	if (IsFailActive()) return false;
 
 	UWorld* World = Checkpoint->GetWorld();
-	const FString MapName = CleanMapName(World);
+	const FString MapName = CNCheckpointUtil::CheckpointMapName(World);
 	const bool bSameMap = (MapName == CurrentMap);
 
 	if (!bForce && HasCheckpoint() && bSameMap && Checkpoint->Order <= CurrentOrder)
@@ -281,7 +281,7 @@ bool UCNCheckpointSubsystem::TriggerFail(ECNFailState Cause, AActor* FailInstiga
 
 	if (Bio && Bio->bGodMode && Cause != ECNFailState::Blackout)
 	{
-		UE_LOG(LogCNGame, Verbose, TEXT("Fail %s by %s ignored (god mode)"), FailName(Cause), *GetNameSafe(FailInstigator));
+		UE_LOG(LogCNGame, Verbose, TEXT("Fail %s by %s ignored (god mode)"), CNCheckpointUtil::FailStateName(Cause), *GetNameSafe(FailInstigator));
 		return false;
 	}
 
@@ -295,7 +295,7 @@ bool UCNCheckpointSubsystem::TriggerFail(ECNFailState Cause, AActor* FailInstiga
 	}
 
 	UE_LOG(LogCNGame, Log, TEXT("Fail: %s by %s at checkpoint %s (%d time(s) here)"),
-		FailName(Cause), *GetNameSafe(FailInstigator), *CurrentId.ToString(), Count);
+		CNCheckpointUtil::FailStateName(Cause), *GetNameSafe(FailInstigator), *CurrentId.ToString(), Count);
 
 	OnFailStateTriggered.Broadcast(Cause, GetFailTitle(Cause), GetFailSubtitle(Cause), Count);
 	return true;
@@ -347,7 +347,7 @@ bool UCNCheckpointSubsystem::TryRestartPlayerAtCheckpoint(AGameModeBase* GameMod
 	UWorld* World = GameMode->GetWorld();
 	if (!World) return false;
 
-	if (CleanMapName(World) != CurrentMap)
+	if (CNCheckpointUtil::CheckpointMapName(World) != CurrentMap)
 	{
 		ClearCheckpoint();
 		return false;
@@ -369,17 +369,17 @@ bool UCNCheckpointSubsystem::TryRestartPlayerAtCheckpoint(AGameModeBase* GameMod
 		UWorld* TimerWorld = WeakGameMode.IsValid() ? WeakGameMode->GetWorld() : nullptr;
 		if (!TimerWorld) return;
 
-		SpawnWaitElapsed += SpawnWaitInterval;
+		SpawnWaitElapsed += CNCheckpointUtil::SpawnWaitInterval;
 		const bool bReady = RequestCheckpointLevels(TimerWorld);
-		if (!bReady && SpawnWaitElapsed < SpawnWaitTimeout) return;
+		if (!bReady && SpawnWaitElapsed < CNCheckpointUtil::SpawnWaitTimeout) return;
 
 		TimerWorld->GetTimerManager().ClearTimer(SpawnWaitTimer);
 		if (!bReady)
 		{
-			UE_LOG(LogCNGame, Warning, TEXT("Checkpoint %s: sublevels not visible after %.0f s, spawning anyway"), *CurrentId.ToString(), SpawnWaitTimeout);
+			UE_LOG(LogCNGame, Warning, TEXT("Checkpoint %s: sublevels not visible after %.0f s, spawning anyway"), *CurrentId.ToString(), CNCheckpointUtil::SpawnWaitTimeout);
 		}
 		SpawnAtCheckpoint(WeakGameMode, WeakPlayer);
-	}), SpawnWaitInterval, true);
+	}), CNCheckpointUtil::SpawnWaitInterval, true);
 
 	return true;
 }
@@ -409,7 +409,7 @@ bool UCNCheckpointSubsystem::RequestCheckpointLevels(UWorld* World) const
 	if (Found < CurrentLevels.Num())
 	{
 		UE_LOG(LogCNGame, Warning, TEXT("Checkpoint %s: %d of %d LevelsToLoad are not sublevels of %s"),
-			*CurrentId.ToString(), CurrentLevels.Num() - Found, CurrentLevels.Num(), *CleanMapName(World));
+			*CurrentId.ToString(), CurrentLevels.Num() - Found, CurrentLevels.Num(), *CNCheckpointUtil::CheckpointMapName(World));
 	}
 	return bAllVisible;
 }
@@ -483,7 +483,7 @@ void UCNCheckpointSubsystem::ApplySnapshot(APawn* Pawn) const
 void UCNCheckpointSubsystem::DebugList(UWorld* World) const
 {
 	UE_LOG(LogCNGame, Display, TEXT("Checkpoint: current %s (order %d, map %s), fail %s"),
-		*CurrentId.ToString(), CurrentOrder, *CurrentMap, FailName(ActiveFail));
+		*CurrentId.ToString(), CurrentOrder, *CurrentMap, CNCheckpointUtil::FailStateName(ActiveFail));
 
 	if (!World) return;
 	for (TActorIterator<ACNCheckpoint> It(World); It; ++It)
