@@ -67,6 +67,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Combat")
 	float AttackInterval = 1.8f;
 
+	/** Within this distance (and line of sight) in Combat the pawn grabs the player: Arrest fail state. 0 = never.
+	 *  Set per archetype in OnPossess (Enforcer 150 cm). The pawn also chases to this distance instead of AttackRange. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Combat")
+	float ArrestRange = 0.0f;
+
+	/** A landed attack ends the run: Terminated fail state (Goliath). Set per archetype in OnPossess. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Combat")
+	bool bAttackTerminates = false;
+
 	// patrol and sight settings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Patrol")
 	float PatrolRadius = 1500.0f;
@@ -100,6 +109,12 @@ public:
 	void ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& TargetLocation);
 
 	void PerformCombatAttack();
+
+	/** Arrest when the target is within ArrestRange and visible. True if the run ended. */
+	bool TryArrestTarget();
+
+	/** How close MoveToActor gets while chasing: ArrestRange for grabbers, else just inside AttackRange. */
+	float GetChaseAcceptanceRadius() const;
 
 	void MoveToRandomWaypoint();
 	void ChaseUpdate();

@@ -18,6 +18,9 @@ public:
 	
 	/** Constructor */
 	AColdNeonBreachGameMode();
+
+	/** Spawns the player at the last checkpoint (UCNCheckpointSubsystem) when there is one, else at a PlayerStart. */
+	virtual void RestartPlayer(AController* NewPlayer) override;
 };
 
 

@@ -40,7 +40,7 @@ void UBiometricsHUDWidget::NativeDestruct()
 
 bool UBiometricsHUDWidget::IsFullyBound() const
 {
-	return PlayerBiometrics && PlayerTactical && MessageSubsystem && CompanionSubsystem;
+	return PlayerBiometrics && PlayerTactical && MessageSubsystem && CompanionSubsystem && CheckpointSubsystem;
 }
 
 void UBiometricsHUDWidget::TryBind()
@@ -48,6 +48,7 @@ void UBiometricsHUDWidget::TryBind()
 	TryBindToPlayerComponents();
 	TryBindToMessageSubsystem();
 	TryBindToCompanionSubsystem();
+	TryBindToCheckpointSubsystem();
 
 	if (IsFullyBound())
 	{
@@ -127,6 +128,17 @@ void UBiometricsHUDWidget::TryBindToCompanionSubsystem()
 	}
 }
 
+void UBiometricsHUDWidget::TryBindToCheckpointSubsystem()
+{
+	if (CheckpointSubsystem) return;
+
+	CheckpointSubsystem = UCNCheckpointSubsystem::Get(this);
+	if (CheckpointSubsystem)
+	{
+		CheckpointSubsystem->OnFailStateTriggered.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleFailState);
+	}
+}
+
 void UBiometricsHUDWidget::UnbindAll()
 {
 	if (IsValid(PlayerBiometrics))
@@ -156,6 +168,12 @@ void UBiometricsHUDWidget::UnbindAll()
 		CompanionSubsystem->OnCompanionStatusChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleCompanionStatusChanged);
 	}
 	CompanionSubsystem = nullptr;
+
+	if (IsValid(CheckpointSubsystem))
+	{
+		CheckpointSubsystem->OnFailStateTriggered.RemoveDynamic(this, &UBiometricsHUDWidget::HandleFailState);
+	}
+	CheckpointSubsystem = nullptr;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -172,6 +190,11 @@ void UBiometricsHUDWidget::HandleBPMChanged(float NewBPM, bool bExhausted)
 void UBiometricsHUDWidget::HandlePlayerPassedOut()
 {
 	BP_OnPlayerPassedOut();
+}
+
+void UBiometricsHUDWidget::HandleFailState(ECNFailState Cause, FText Title, FText Subtitle, int32 FailCount)
+{
+	BP_OnFailState(Cause, Title, Subtitle, FailCount);
 }
 
 void UBiometricsHUDWidget::HandleInteractionPromptChanged(bool bCanInteract, FText PromptText)
