@@ -13,6 +13,7 @@
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
 #include "CNMessageSubsystem.h"
+#include "CNCheckpointSubsystem.h"
 #include "ColdNeonBreach.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonAI"
@@ -66,6 +67,8 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackRange = 750.0f;
 			AttackBPMPenalty = 20.0f;
 			AttackInterval = 1.5f;
+			ArrestRange = 150.0f;      // GDD: Enforcers arrest, they do not kill
+			bAttackTerminates = false;
 		}
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
@@ -73,6 +76,8 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackRange = 350.0f;
 			AttackBPMPenalty = 40.0f;
 			AttackInterval = 2.2f;
+			ArrestRange = 0.0f;
+			bAttackTerminates = true;  // GDD: Goliath (Unit-93) kills
 		}
 		else
 		{
@@ -80,6 +85,8 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackRange = 180.0f;
 			AttackBPMPenalty = 25.0f;
 			AttackInterval = 2.0f;
+			ArrestRange = 0.0f;        // drones only shock (+BPM) and call Enforcers
+			bAttackTerminates = false;
 		}
 	}
 
@@ -344,10 +351,30 @@ void AStateAIController::PerformCombatAttack()
 		return;
 	}
 
+	// Enforcer close enough to grab: Arrest ends the run before any more suppression fire.
+	if (TryArrestTarget())
+	{
+		return;
+	}
+
 	const float DistToPlayer = FVector::Dist(MyPawn->GetActorLocation(), TargetPlayer->GetActorLocation());
 
 	if (DistToPlayer <= (AttackRange + 120.0f) && LineOfSightTo(TargetPlayer))
 	{
+		// Goliath: a landed attack is lethal (Terminated), no BPM penalty.
+		if (bAttackTerminates)
+		{
+			TriggerPawnCombatEvent(FName("OnPerformAttack"));
+
+			UCNCheckpointSubsystem* Checkpoints = UCNCheckpointSubsystem::Get(this);
+			if (Checkpoints && Checkpoints->TriggerFail(ECNFailState::Terminated, MyPawn))
+			{
+				GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
+				UE_LOG(LogCNAI, Log, TEXT("%s landed a lethal attack on the player"), *GetNameSafe(MyPawn));
+			}
+			return;
+		}
+
 		BioComp->IncreaseBPM(AttackBPMPenalty);
 
 		// Camera feedback on the victim: hit shake (Tier 1 #4).
@@ -433,7 +460,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 				StopMovement();
 				SetFocus(TargetPlayer);
-				MoveToActor(TargetPlayer, FMath::Max(80.0f, AttackRange - 50.0f));
+				MoveToActor(TargetPlayer, GetChaseAcceptanceRadius());
 
 				GetWorldTimerManager().SetTimer(CombatAttackTimerHandle, this, &AStateAIController::PerformCombatAttack, AttackInterval, true, 0.4f);
 
@@ -508,9 +535,43 @@ void AStateAIController::ChaseUpdate()
 
 	if (TargetPlayer != nullptr)
 	{
+		if (TryArrestTarget())
+		{
+			return;
+		}
+
 		SetFocus(TargetPlayer);
-		MoveToActor(TargetPlayer, FMath::Max(80.0f, AttackRange - 50.0f));
+		MoveToActor(TargetPlayer, GetChaseAcceptanceRadius());
 	}
+}
+
+float AStateAIController::GetChaseAcceptanceRadius() const
+{
+	return ArrestRange > 0.0f ? FMath::Max(60.0f, ArrestRange - 50.0f) : FMath::Max(80.0f, AttackRange - 50.0f);
+}
+
+bool AStateAIController::TryArrestTarget()
+{
+	if (ArrestRange <= 0.0f || !IsValid(TargetPlayer) || IsPawnIncapacitated()) return false;
+
+	const APawn* MyPawn = GetPawn();
+	const UBiometricsComponent* BioComp = TargetPlayer->FindComponentByClass<UBiometricsComponent>();
+	if (!MyPawn || !BioComp || BioComp->bIsHiding || BioComp->bHasPassedOut) return false;
+
+	const float DistToPlayer = FVector::Dist(MyPawn->GetActorLocation(), TargetPlayer->GetActorLocation());
+	if (DistToPlayer > ArrestRange || !LineOfSightTo(TargetPlayer)) return false;
+
+	UCNCheckpointSubsystem* Checkpoints = UCNCheckpointSubsystem::Get(this);
+	if (!Checkpoints || !Checkpoints->TriggerFail(ECNFailState::Arrest, GetPawn()))
+	{
+		return false;  // e.g. god mode: keep chasing, nothing ends
+	}
+
+	GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
+	StopMovement();
+	TriggerPawnCombatEvent(FName("OnArrest"));
+	UE_LOG(LogCNAI, Log, TEXT("%s arrested the player at %.0f cm"), *GetNameSafe(MyPawn), DistToPlayer);
+	return true;
 }
 
 void AStateAIController::FinishInvestigation()

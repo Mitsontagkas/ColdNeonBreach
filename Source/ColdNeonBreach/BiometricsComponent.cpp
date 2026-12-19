@@ -3,6 +3,7 @@
 #include "BiometricsComponent.h"
 #include "GameFramework/Actor.h"
 #include "Perception/AISense_Hearing.h"
+#include "CNCheckpointSubsystem.h"
 
 UBiometricsComponent::UBiometricsComponent()
 {
@@ -219,9 +220,21 @@ void UBiometricsComponent::RefreshDangerZone()
 void UBiometricsComponent::PassOut()
 {
 	if (bHasPassedOut) return;
+	Incapacitate();
+
+	OnPlayerPassedOut.Broadcast();
+
+	// Fail state + fail screen + respawn at the last checkpoint (S0).
+	if (UCNCheckpointSubsystem* Checkpoints = UCNCheckpointSubsystem::Get(this))
+	{
+		Checkpoints->TriggerFail(ECNFailState::Blackout, GetOwner());
+	}
+}
+
+void UBiometricsComponent::Incapacitate()
+{
+	if (bHasPassedOut) return;
 	bHasPassedOut = true;
 	bIsCalibrating = false;
 	bIsHoldingBreath = false;
-
-	OnPlayerPassedOut.Broadcast();
 }
