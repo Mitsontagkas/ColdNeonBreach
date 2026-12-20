@@ -14,6 +14,7 @@
 #include "Engine/Engine.h"
 #include "CNMessageSubsystem.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNSuspicionComponent.h"
 #include "ColdNeonBreach.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonAI"
@@ -110,6 +111,11 @@ void AStateAIController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// Never leave the player in the danger zone because this controller was destroyed or the level unloaded.
 	ReleaseDangerContribution();
+	if (UCNSuspicionComponent* Suspicion = WatchedSuspicion.Get())
+	{
+		Suspicion->RemoveWatcher(this);
+	}
+	WatchedSuspicion.Reset();
 	UnbindFromPawnHealth();
 
 	Super::EndPlay(EndPlayReason);
@@ -164,6 +170,7 @@ void AStateAIController::ReleaseDangerContribution()
 
 void AStateAIController::ResetCombatState()
 {
+	StopWatchingSuspect(false);
 	ReleaseDangerContribution();
 
 	TargetPlayer = nullptr;
@@ -224,7 +231,8 @@ void AStateAIController::Tick(float DeltaTime)
 			const FVector Forward = MyPawn->GetActorForwardVector();
 			const float HalfAngleRad = FMath::DegreesToRadians(VisionConeHalfAngleDegrees);
 
-			const FColor ConeColor = (TargetPlayer != nullptr) ? FColor::Red : (bIsInvestigating ? FColor::Yellow : FColor::Green);
+			const FColor ConeColor = (TargetPlayer != nullptr) ? FColor::Red
+				: (bSuspectAttention ? FColor::Orange : (bIsInvestigating ? FColor::Yellow : FColor::Green));
 			DrawDebugCone(GetWorld(), Loc, Forward, SightConfig->SightRadius, HalfAngleRad, HalfAngleRad, 12, ConeColor, false, -1.0f, 0, 1.5f);
 		}
 	}
@@ -317,6 +325,9 @@ void AStateAIController::BroadcastAlertToAllies(AActor* SpottedPlayer, const FVe
 void AStateAIController::ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& TargetLocation)
 {
 	if (IsPawnIncapacitated() || TargetPlayer != nullptr) return;
+
+	// An ally's alarm outranks quietly watching a suspect.
+	StopWatchingSuspect(false);
 
 	bIsInvestigating = true;
 	TriggerDroneScanner(false);
@@ -412,7 +423,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 	if (Stimulus.Type == HearingID && Stimulus.WasSuccessfullySensed())
 	{
-		if (TargetPlayer == nullptr)
+		// Staring at a suspect in a Watched area: a noise does not pull the Enforcer away.
+		if (TargetPlayer == nullptr && !bSuspectAttention)
 		{
 			bIsInvestigating = true;
 			TriggerDroneScanner(false);
@@ -435,6 +447,10 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 			{
 				if (BioComp->bIsHiding)
 				{
+					if (WatchedSuspicion.IsValid() && WatchedSuspicion->GetOwner() == Actor)
+					{
+						StopWatchingSuspect(true);
+					}
 					if (TargetPlayer == Actor)
 					{
 						TargetPlayer = nullptr;
@@ -448,28 +464,28 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 				// Sight config already applies PeripheralVisionAngleDegrees. A second cone check here
 				// dropped detections that perception never re-fired (it only reports changes).
-				SetDangerContribution(BioComp);
-				TargetPlayer = Actor;
-				bIsInvestigating = false;
 
-				TriggerDroneScanner(false);
-				GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
-				GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
+				// S1: inside a Watched (public) area an Enforcer only watches you and fills the suspicion meter.
+				// Drones and Goliath, restricted areas and an already raised Alert keep the instant reaction.
+				if (EnemyArchetype == EEnemyArchetype::HumanEnforcer && TargetPlayer != Actor)
+				{
+					UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(Actor);
+					if (Suspicion && Suspicion->IsWatched() && !Suspicion->IsAlerted())
+					{
+						BeginWatchingSuspect(Suspicion);
+						return;
+					}
+				}
 
-				BroadcastAlertToAllies(Actor, Actor->GetActorLocation());
-
-				StopMovement();
-				SetFocus(TargetPlayer);
-				MoveToActor(TargetPlayer, GetChaseAcceptanceRadius());
-
-				GetWorldTimerManager().SetTimer(CombatAttackTimerHandle, this, &AStateAIController::PerformCombatAttack, AttackInterval, true, 0.4f);
-
-				UE_LOG(LogCNAI, Log, TEXT("%s spotted %s, engaging"), *GetNameSafe(GetPawn()), *GetNameSafe(Actor));
-				UCNMessageSubsystem::SendHUD(this, LOCTEXT("Spotted", "ALERT: YOU HAVE BEEN SPOTTED!"), ECNMessageSeverity::Alert, 3.0f);
+				EngageTarget(Actor, BioComp);
 			}
 			else
 			{
-				if (TargetPlayer == Actor)
+				if (TargetPlayer != Actor && WatchedSuspicion.IsValid() && WatchedSuspicion->GetOwner() == Actor)
+				{
+					StopWatchingSuspect(true);
+				}
+				else if (TargetPlayer == Actor)
 				{
 					// Only remove this AI's own contribution; other AIs may still be engaging.
 					ReleaseDangerContribution();
@@ -495,7 +511,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 void AStateAIController::MoveToRandomWaypoint()
 {
 	// Dead: stop for good. Stunned: HandlePawnStunChanged(false) restarts the patrol.
-	if (IsPawnIncapacitated())
+	// Staring at a suspect: SetSuspectAttention(false) restarts it.
+	if (IsPawnIncapacitated() || bSuspectAttention)
 	{
 		return;
 	}
@@ -574,6 +591,113 @@ bool AStateAIController::TryArrestTarget()
 	return true;
 }
 
+void AStateAIController::EngageTarget(AActor* Target, UBiometricsComponent* BioComp)
+{
+	if (!Target) return;
+
+	// Engaging replaces watching: the meter is no longer ours to feed.
+	StopWatchingSuspect(false);
+
+	SetDangerContribution(BioComp);
+	TargetPlayer = Target;
+	bIsInvestigating = false;
+
+	TriggerDroneScanner(false);
+	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
+
+	BroadcastAlertToAllies(Target, Target->GetActorLocation());
+
+	StopMovement();
+	SetFocus(TargetPlayer);
+	MoveToActor(TargetPlayer, GetChaseAcceptanceRadius());
+
+	GetWorldTimerManager().SetTimer(CombatAttackTimerHandle, this, &AStateAIController::PerformCombatAttack, AttackInterval, true, 0.4f);
+
+	UE_LOG(LogCNAI, Log, TEXT("%s spotted %s, engaging"), *GetNameSafe(GetPawn()), *GetNameSafe(Target));
+	UCNMessageSubsystem::SendHUD(this, LOCTEXT("Spotted", "ALERT: YOU HAVE BEEN SPOTTED!"), ECNMessageSeverity::Alert, 3.0f);
+}
+
+void AStateAIController::BeginWatchingSuspect(UCNSuspicionComponent* Suspicion)
+{
+	if (!Suspicion) return;
+
+	if (WatchedSuspicion.Get() != Suspicion)
+	{
+		StopWatchingSuspect(false);
+	}
+	WatchedSuspicion = Suspicion;
+
+	UE_LOG(LogCNAI, Verbose, TEXT("%s sees %s in a Watched area, watching"), *GetNameSafe(GetPawn()), *GetNameSafe(Suspicion->GetOwner()));
+
+	// AddWatcher also calls SetSuspectAttention(true) if the player is already Suspicious.
+	Suspicion->AddWatcher(this);
+}
+
+void AStateAIController::StopWatchingSuspect(bool bResumePatrol)
+{
+	if (UCNSuspicionComponent* Suspicion = WatchedSuspicion.Get())
+	{
+		Suspicion->RemoveWatcher(this);
+	}
+	WatchedSuspicion.Reset();
+
+	if (bSuspectAttention)
+	{
+		bSuspectAttention = false;
+		ClearFocus(EAIFocusPriority::Gameplay);
+		TriggerPawnCombatEvent(FName("OnSuspicionCleared"));
+
+		if (bResumePatrol && TargetPlayer == nullptr && !IsPawnIncapacitated())
+		{
+			GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+		}
+	}
+}
+
+void AStateAIController::SetSuspectAttention(bool bAttend)
+{
+	if (bAttend == bSuspectAttention || IsPawnIncapacitated() || TargetPlayer != nullptr) return;
+
+	if (bAttend)
+	{
+		AActor* Suspect = WatchedSuspicion.IsValid() ? WatchedSuspicion->GetOwner() : nullptr;
+		if (!Suspect) return;
+
+		bSuspectAttention = true;
+		bIsInvestigating = false;
+
+		// StopMovement can fire OnMoveCompleted synchronously; bSuspectAttention is already set so it
+		// schedules nothing, and the timers are cleared afterwards anyway.
+		StopMovement();
+		GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+		GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
+		TriggerDroneScanner(false);
+
+		SetFocus(Suspect);
+		TriggerPawnCombatEvent(FName("OnSuspicious"));
+		UE_LOG(LogCNAI, Log, TEXT("%s is suspicious of %s, staring"), *GetNameSafe(GetPawn()), *GetNameSafe(Suspect));
+	}
+	else
+	{
+		bSuspectAttention = false;
+		ClearFocus(EAIFocusPriority::Gameplay);
+		TriggerPawnCombatEvent(FName("OnSuspicionCleared"));
+		UE_LOG(LogCNAI, Log, TEXT("%s lost interest, back to patrol"), *GetNameSafe(GetPawn()));
+		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+	}
+}
+
+void AStateAIController::EngageFromSuspicion(AActor* Player)
+{
+	if (!Player || IsPawnIncapacitated() || TargetPlayer == Player) return;
+
+	if (UBiometricsComponent* BioComp = Player->FindComponentByClass<UBiometricsComponent>())
+	{
+		EngageTarget(Player, BioComp);
+	}
+}
+
 void AStateAIController::FinishInvestigation()
 {
 	bIsInvestigating = false;
@@ -589,6 +713,12 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 	if (TargetPlayer != nullptr)
 	{
 		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ChaseUpdate, 0.2f, false);
+		return;
+	}
+
+	// Staring at a suspect: stay put, no scanner, no new patrol leg.
+	if (bSuspectAttention)
+	{
 		return;
 	}
 

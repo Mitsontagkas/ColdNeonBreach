@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "CNMessageSubsystem.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNSuspicionComponent.h"
 #include "BiometricsHUDWidget.generated.h"
 
 class UBiometricsComponent;
@@ -63,6 +64,10 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNCheckpointSubsystem> CheckpointSubsystem = nullptr;
 
+	/** Optional (S1): only bound if the player pawn has a CNSuspicionComponent. */
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UCNSuspicionComponent> PlayerSuspicion = nullptr;
+
 	/** How often (seconds) to retry binding while the pawn/components are not available yet. */
 	UPROPERTY(EditDefaultsOnly, Category = "HUD|Binding", meta = (ClampMin = "0.05"))
 	float BindRetryInterval = 0.25f;
@@ -117,6 +122,17 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Fail State"))
 	void BP_OnFailState(ECNFailState Cause, const FText& Title, const FText& Subtitle, int32 FailCount);
 
+	/**
+	 * Suspicion meter changed (S1). Suspicion is 0-100. Level: Calm, Suspicious (an Enforcer stares),
+	 * Alert (they engage). Also fired once right after binding.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Suspicion Changed"))
+	void BP_OnSuspicionChanged(float Suspicion, ECNSuspicionLevel Level);
+
+	/** Entered (true) or left (false) a Watched area (S1). Show WATCHED / ALONE. Also fired once after binding. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Watched Changed"))
+	void BP_OnWatchedChanged(bool bWatched);
+
 private:
 	FTimerHandle BindRetryTimer;
 
@@ -154,4 +170,10 @@ private:
 
 	UFUNCTION()
 	void HandleFailState(ECNFailState Cause, FText Title, FText Subtitle, int32 FailCount);
+
+	UFUNCTION()
+	void HandleSuspicionChanged(float Suspicion, ECNSuspicionLevel Level);
+
+	UFUNCTION()
+	void HandleWatchedChanged(bool bWatched);
 };

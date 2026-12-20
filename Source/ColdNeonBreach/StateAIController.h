@@ -12,6 +12,7 @@ class UAISenseConfig_Sight;
 class UAISenseConfig_Hearing;
 class UBiometricsComponent;
 class UHealthComponent;
+class UCNSuspicionComponent;
 
 UENUM(BlueprintType)
 enum class EEnemyArchetype : uint8
@@ -97,6 +98,21 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bIsInvestigating = false;
 
+	/** S1: stopped and staring at a Suspicious player inside a Watched area (no chase yet). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
+	bool bSuspectAttention = false;
+
+	// --- S1 suspicion (Enforcers only). Called by UCNSuspicionComponent. ---
+
+	/** Suspicion hit Alert, or the player left the Watched area in view: engage like a normal sighting. */
+	void EngageFromSuspicion(AActor* Player);
+
+	/** true = stop the patrol and stare at the suspect (Suspicious); false = back to the patrol. */
+	void SetSuspectAttention(bool bAttend);
+
+	/** Stops feeding the player's suspicion meter. bResumePatrol restarts the patrol if we were staring. */
+	void StopWatchingSuspect(bool bResumePatrol);
+
 	FTimerHandle PatrolTimerHandle;
 	FTimerHandle InvestigateTimerHandle;
 	FTimerHandle CombatAttackTimerHandle;
@@ -109,6 +125,12 @@ public:
 	void ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& TargetLocation);
 
 	void PerformCombatAttack();
+
+	/** The old sighting reaction: focus, chase, attack timer, squad alert. */
+	void EngageTarget(AActor* Target, UBiometricsComponent* BioComp);
+
+	/** Enforcer saw the player inside a Watched area: feed the suspicion meter instead of engaging. */
+	void BeginWatchingSuspect(UCNSuspicionComponent* Suspicion);
 
 	/** Arrest when the target is within ArrestRange and visible. True if the run ended. */
 	bool TryArrestTarget();
@@ -143,5 +165,6 @@ public:
 	void UnbindFromPawnHealth();
 
 	TWeakObjectPtr<UBiometricsComponent> DangerTargetBio;
+	TWeakObjectPtr<UCNSuspicionComponent> WatchedSuspicion;
 	TWeakObjectPtr<UHealthComponent> BoundHealthComp;
 };

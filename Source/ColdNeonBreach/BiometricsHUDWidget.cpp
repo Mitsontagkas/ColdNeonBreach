@@ -61,7 +61,7 @@ void UBiometricsHUDWidget::TryBind()
 
 void UBiometricsHUDWidget::TryBindToPlayerComponents()
 {
-	if (PlayerBiometrics && PlayerTactical) return;
+	if (PlayerBiometrics && PlayerTactical && PlayerSuspicion) return;
 
 	APawn* PlayerPawn = GetOwningPlayerPawn();
 	if (!PlayerPawn)
@@ -98,6 +98,20 @@ void UBiometricsHUDWidget::TryBindToPlayerComponents()
 			HandleEMPCountChanged(PlayerTactical->EMPChips);
 			HandleInteractionPromptChanged(false, FText::GetEmpty());
 			HandleHackMinigameUpdated(false, FText::GetEmpty(), TArray<int32>(), 0);
+		}
+	}
+
+	// Optional: not part of IsFullyBound, so a pawn without the component does not keep the retry timer alive.
+	if (!PlayerSuspicion)
+	{
+		PlayerSuspicion = PlayerPawn->FindComponentByClass<UCNSuspicionComponent>();
+		if (PlayerSuspicion)
+		{
+			PlayerSuspicion->OnSuspicionChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleSuspicionChanged);
+			PlayerSuspicion->OnWatchedChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleWatchedChanged);
+
+			HandleSuspicionChanged(PlayerSuspicion->GetSuspicion(), PlayerSuspicion->GetLevel());
+			HandleWatchedChanged(PlayerSuspicion->IsWatched());
 		}
 	}
 }
@@ -157,6 +171,13 @@ void UBiometricsHUDWidget::UnbindAll()
 	}
 	PlayerTactical = nullptr;
 
+	if (IsValid(PlayerSuspicion))
+	{
+		PlayerSuspicion->OnSuspicionChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleSuspicionChanged);
+		PlayerSuspicion->OnWatchedChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleWatchedChanged);
+	}
+	PlayerSuspicion = nullptr;
+
 	if (IsValid(MessageSubsystem))
 	{
 		MessageSubsystem->OnHUDMessage.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHUDMessage);
@@ -195,6 +216,16 @@ void UBiometricsHUDWidget::HandlePlayerPassedOut()
 void UBiometricsHUDWidget::HandleFailState(ECNFailState Cause, FText Title, FText Subtitle, int32 FailCount)
 {
 	BP_OnFailState(Cause, Title, Subtitle, FailCount);
+}
+
+void UBiometricsHUDWidget::HandleSuspicionChanged(float Suspicion, ECNSuspicionLevel Level)
+{
+	BP_OnSuspicionChanged(Suspicion, Level);
+}
+
+void UBiometricsHUDWidget::HandleWatchedChanged(bool bWatched)
+{
+	BP_OnWatchedChanged(bWatched);
 }
 
 void UBiometricsHUDWidget::HandleInteractionPromptChanged(bool bCanInteract, FText PromptText)
