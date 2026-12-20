@@ -11,6 +11,7 @@
 class FJsonObject;
 class ATerminal;
 class UCNCompanionSubsystem;
+class USoundBase;
 
 /** State of the radio link between Kaelen (PC) and Whisper (phone). */
 UENUM(BlueprintType)
@@ -112,6 +113,14 @@ public:
 	/** Optional DT_WhisperAbilities (row struct FCNWhisperAbilityRow). Missing rows use the built-in defaults. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Whisper|Abilities")
 	TObjectPtr<UDataTable> AbilityTable = nullptr;
+
+	/** DT_Dialogue (row struct FCNDialogueRow): Kaelen / Whisper lines for UCNDialogueSubsystem (step 4). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Whisper|Dialogue")
+	TObjectPtr<UDataTable> DialogueTable = nullptr;
+
+	/** MS_RadioVoice: MetaSound Source with inputs Voice (WaveAsset), Static, Interference (Float), Cut (Bool). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Whisper|Dialogue")
+	TObjectPtr<USoundBase> RadioVoiceSound = nullptr;
 
 	/** Trace lost per second while no remote hack runs. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "0"))

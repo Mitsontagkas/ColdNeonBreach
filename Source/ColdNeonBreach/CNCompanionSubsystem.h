@@ -89,6 +89,9 @@ DECLARE_DELEGATE_RetVal_OneParam(FCNWhisperAbilityResult, FCNWhisperAbilityHandl
 /** Whisper's remote Signal Route ended: true = terminal breached, false = aborted. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnCNRemoteRouteEnded, bool /*bBreached*/);
 
+/** Every queued phone event, after it is queued (dialogue triggers listen to this). */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnCNCompanionEventPushed, FName /*Type*/, const FString& /*Text*/, AActor* /*Subject*/);
+
 /** Blueprint hook for POST /ability, used only while no native handler is bound (prototyping). */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperAbilityRequested, const FCNWhisperAbilityRequest&, Request);
 
@@ -164,6 +167,9 @@ public:
 
 	/** Seq of the newest queued event (0 = none yet). */
 	int32 GetLatestEventSeq() const { return NextEventSeq - 1; }
+
+	/** Fired by PushEvent after the event is queued (UCNDialogueSubsystem: Dialogue.Event.<type>). */
+	FOnCNCompanionEventPushed OnEventPushed;
 
 	// --- Whisper Ops: abilities ---
 

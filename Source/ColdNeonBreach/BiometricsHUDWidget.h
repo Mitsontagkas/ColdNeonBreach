@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "CNMessageSubsystem.h"
+#include "CNDialogueSubsystem.h"
 #include "CNCheckpointSubsystem.h"
 #include "BiometricsHUDWidget.generated.h"
 
@@ -36,7 +37,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HUD|Actions")
 	void RestartCurrentLevel();
 
-	/** True once both player components and the message, companion and checkpoint subsystems are bound. */
+	/** True once both player components and the message, companion, dialogue and checkpoint subsystems are bound. */
 	UFUNCTION(BlueprintPure, Category = "HUD|References")
 	bool IsFullyBound() const;
 
@@ -59,6 +60,9 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNCompanionSubsystem> CompanionSubsystem = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UCNDialogueSubsystem> DialogueSubsystem = nullptr;
 
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNCheckpointSubsystem> CheckpointSubsystem = nullptr;
@@ -110,6 +114,17 @@ protected:
 	void BP_OnCompanionStatusChanged(bool bListening, const FText& Url, const FText& PairCode, bool bPhoneConnected);
 
 	/**
+	 * A dialogue line started (UCNDialogueSubsystem). Show "SpeakerName: Text" in Txt_Subtitle.
+	 * A new line simply replaces the old one; On Dialogue Line Finished hides it.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Dialogue Line"))
+	void BP_OnDialogueLine(ECNSpeaker Speaker, const FText& SpeakerName, const FText& Text, float Duration);
+
+	/** The dialogue line ended or was cut (blackout): hide the subtitle. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Dialogue Line Finished"))
+	void BP_OnDialogueLineFinished();
+
+	/**
 	 * The run ended: Arrest (Enforcer grab), Terminated (Goliath) or Blackout (BPM overload). Show the fail
 	 * panel with Title/Subtitle, switch to UI input, and call Restart Current Level from its Retry button.
 	 * FailCount = how many times this cause happened since the current checkpoint (1 = first time), for hints.
@@ -124,6 +139,7 @@ private:
 	void TryBindToPlayerComponents();
 	void TryBindToMessageSubsystem();
 	void TryBindToCompanionSubsystem();
+	void TryBindToDialogueSubsystem();
 	void TryBindToCheckpointSubsystem();
 	void UnbindAll();
 
@@ -151,6 +167,12 @@ private:
 
 	UFUNCTION()
 	void HandleCompanionStatusChanged(bool bListening, FText Url, FText PairCode, bool bPhoneConnected);
+
+	UFUNCTION()
+	void HandleDialogueLineStarted(ECNSpeaker Speaker, FText SpeakerName, FText Text, float Duration);
+
+	UFUNCTION()
+	void HandleDialogueLineFinished();
 
 	UFUNCTION()
 	void HandleFailState(ECNFailState Cause, FText Title, FText Subtitle, int32 FailCount);

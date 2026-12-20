@@ -5,6 +5,7 @@
 #include "BiometricsComponent.h"
 #include "TacticalComponent.h"
 #include "CNCompanionSubsystem.h"
+#include "CNDialogueSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
@@ -40,7 +41,7 @@ void UBiometricsHUDWidget::NativeDestruct()
 
 bool UBiometricsHUDWidget::IsFullyBound() const
 {
-	return PlayerBiometrics && PlayerTactical && MessageSubsystem && CompanionSubsystem && CheckpointSubsystem;
+	return PlayerBiometrics && PlayerTactical && MessageSubsystem && CompanionSubsystem && DialogueSubsystem && CheckpointSubsystem;
 }
 
 void UBiometricsHUDWidget::TryBind()
@@ -48,6 +49,7 @@ void UBiometricsHUDWidget::TryBind()
 	TryBindToPlayerComponents();
 	TryBindToMessageSubsystem();
 	TryBindToCompanionSubsystem();
+	TryBindToDialogueSubsystem();
 	TryBindToCheckpointSubsystem();
 
 	if (IsFullyBound())
@@ -128,6 +130,18 @@ void UBiometricsHUDWidget::TryBindToCompanionSubsystem()
 	}
 }
 
+void UBiometricsHUDWidget::TryBindToDialogueSubsystem()
+{
+	if (DialogueSubsystem) return;
+
+	DialogueSubsystem = UCNDialogueSubsystem::Get(this);
+	if (DialogueSubsystem)
+	{
+		DialogueSubsystem->OnLineStarted.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleDialogueLineStarted);
+		DialogueSubsystem->OnLineFinished.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleDialogueLineFinished);
+	}
+}
+
 void UBiometricsHUDWidget::TryBindToCheckpointSubsystem()
 {
 	if (CheckpointSubsystem) return;
@@ -168,6 +182,13 @@ void UBiometricsHUDWidget::UnbindAll()
 		CompanionSubsystem->OnCompanionStatusChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleCompanionStatusChanged);
 	}
 	CompanionSubsystem = nullptr;
+
+	if (IsValid(DialogueSubsystem))
+	{
+		DialogueSubsystem->OnLineStarted.RemoveDynamic(this, &UBiometricsHUDWidget::HandleDialogueLineStarted);
+		DialogueSubsystem->OnLineFinished.RemoveDynamic(this, &UBiometricsHUDWidget::HandleDialogueLineFinished);
+	}
+	DialogueSubsystem = nullptr;
 
 	if (IsValid(CheckpointSubsystem))
 	{
@@ -225,6 +246,16 @@ void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Se
 void UBiometricsHUDWidget::HandleCompanionStatusChanged(bool bListening, FText Url, FText PairCode, bool bPhoneConnected)
 {
 	BP_OnCompanionStatusChanged(bListening, Url, PairCode, bPhoneConnected);
+}
+
+void UBiometricsHUDWidget::HandleDialogueLineStarted(ECNSpeaker Speaker, FText SpeakerName, FText Text, float Duration)
+{
+	BP_OnDialogueLine(Speaker, SpeakerName, Text, Duration);
+}
+
+void UBiometricsHUDWidget::HandleDialogueLineFinished()
+{
+	BP_OnDialogueLineFinished();
 }
 
 // -------------------------------------------------------------------------------------------------
