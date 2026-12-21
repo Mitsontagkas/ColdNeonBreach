@@ -1364,6 +1364,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			const TCHAR* State = TEXT("patrol");
 			if (Controller->IsPawnIncapacitated())      State = TEXT("down");
 			else if (Controller->TargetPlayer)          State = TEXT("alert");
+			else if (Controller->bSuspectAttention)     State = TEXT("suspicious");
 			else if (Controller->bIsInvestigating)      State = TEXT("search");
 
 			const TSharedRef<FJsonObject> EnemyJson = MakeShared<FJsonObject>();
