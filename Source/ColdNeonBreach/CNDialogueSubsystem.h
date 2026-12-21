@@ -141,6 +141,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Dialogue")
 	bool PlayDialogueRow(FName RowName);
 
+	/**
+	 * Play a line that is not in DT_Dialogue, e.g. the AI Whisper reading a decrypted log (step 5b).
+	 * Cuts the current line. Empty SpeakerName = WHISPER / KAELEN. Duration 0 = reading time (up to 30 s).
+	 * Refused for Whisper during a blackout.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Dialogue")
+	bool PlayCustomLine(ECNSpeaker Speaker, FText SpeakerName, FText Text, float Duration = 0.0f, int32 Priority = 5);
+
 	/** Stop the current line and clear the queue. */
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Dialogue")
 	void StopDialogue();

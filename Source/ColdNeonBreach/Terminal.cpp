@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "CNMessageSubsystem.h"
+#include "CNLogSubsystem.h"
 #include "ColdNeonBreach.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonHacking"
@@ -66,6 +67,14 @@ void ATerminal::CompleteTerminalHack()
 	if (LinkedDoor)
 	{
 		LinkedDoor->RegisterTerminalHacked();
+	}
+
+	if (!LogOnHack.IsNull())
+	{
+		if (UCNLogSubsystem* Logs = UCNLogSubsystem::Get(this))
+		{
+			Logs->DiscoverLog(LogOnHack);
+		}
 	}
 
 	OnTerminalSuccessfullyHacked(Data.LorePayload);

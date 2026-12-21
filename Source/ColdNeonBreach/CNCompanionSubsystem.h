@@ -30,7 +30,10 @@ enum class ECNCompanionRoute : uint8
 	Rotate,
 	Ability,
 	Map,
-	Audio
+	Audio,
+	Logs,
+	Decrypt,
+	Codex
 };
 
 /**
@@ -219,6 +222,9 @@ private:
 	TUniquePtr<FHttpServerResponse> MakeMapResponse();
 	/** GET /audio?f=<file>: serves a voice file from <Project>/CompanionAudio/ to the phone (step 5). */
 	TUniquePtr<FHttpServerResponse> ProcessAudio(const TMap<FString, FString>& Query);
+
+	/** Step 5b: GET /logs, POST /decrypt?id=&answer=, POST /codex?id= (UCNLogSubsystem). */
+	TUniquePtr<FHttpServerResponse> ProcessLogs(ECNCompanionRoute InRoute, const TMap<FString, FString>& Query);
 	FString BuildMapJson();
 	bool StartServer();
 	void StopServer();

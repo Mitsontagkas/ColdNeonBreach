@@ -9,6 +9,8 @@
 //   GET /map (live schematic map, tap targeting), POST /ability?name=&target=&arg= (Whisper Ops abilities, counter-hack, abort).
 //   Events "say" (speaker|NAME|seconds|audiofile|subtitle) and "say_cut" drive the dialogue subtitle (step 4).
 //   GET /audio?f=<file> (step 5): the "say" audiofile (Kaelen / PA only) played through a Web Audio radio chain.
+//   GET /logs, POST /decrypt?id=&answer=, POST /codex?id= (step 5b): encrypted logs, Redaction puzzle, send to Kaelen.
+//   /state "logRev" changes when the logs change; events log_new / log_decrypted / log_sent / log_fail.
 
 namespace
 {
@@ -176,6 +178,46 @@ svg.shake{animation:shk .25s}
 )CNHTML",
 R"CNHTML(#auVol{flex:1;accent-color:#e9e4d6;height:18px;min-width:0}
 #auVol.off{opacity:.25}
+#lgBtn{display:none;width:100%;font-size:12px;padding:9px 10px;letter-spacing:.2em;text-align:left;border-color:var(--dim);color:var(--ash)}
+#lgBtn.show{display:flex;justify-content:space-between;align-items:center}
+#lgBtn.new{border-color:var(--ink);color:var(--ink)}
+#lgBadge{font-size:11px;padding:1px 7px;background:var(--red);color:var(--ink);letter-spacing:.1em}
+#lgBadge:empty{display:none}
+#lgBtn.new #lgBadge{animation:rec 1.2s steps(1) infinite}
+#logs{position:fixed;inset:0;z-index:39;display:none;flex-direction:column;gap:12px;background:var(--bg);padding:14px 16px 16px;max-width:560px;margin:0 auto;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#logs.show{display:flex}
+#lgHead{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:.24em;color:var(--ash);border-bottom:1px solid var(--dim);padding-bottom:8px}
+#lgHead b{color:var(--ink)}
+#lgHead button{font-size:10px;padding:4px 10px;border-color:var(--dim);color:var(--ash)}
+#lgList{display:flex;flex-direction:column;gap:8px}
+.lg{display:flex;flex-direction:column;gap:4px;padding:10px;text-align:left;font-size:13px;letter-spacing:.12em;border-color:var(--dim)}
+.lg small{font-size:10px;color:var(--ash);font-weight:400;letter-spacing:.14em}
+.lg.locked{border-color:var(--ink)}
+.lg.locked small b{color:var(--red)}
+.lg:active{background:var(--ink);color:var(--bg)}
+#lgEmpty{display:none}
+#lgView{display:none;flex-direction:column;gap:12px}
+#lgView.show{display:flex}
+#lgMeta{font-size:10px;letter-spacing:.2em;color:var(--ash);line-height:1.7}
+#lgMeta b{display:block;font-size:15px;letter-spacing:.14em;color:var(--ink)}
+#lgMeta .st{color:var(--red);font-weight:700}
+#lgBody{font-size:15px;line-height:1.85;letter-spacing:.02em;white-space:pre-wrap;padding:12px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--ink)}
+.rd{display:inline-block;height:1.15em;vertical-align:-.2em;background:var(--ink);opacity:.9;cursor:pointer}
+.rd.cur{background:var(--ink);outline:2px solid var(--red);outline-offset:1px;animation:rec 1s steps(1) infinite}
+.rd.fill{height:auto;vertical-align:baseline;background:transparent;opacity:1;color:var(--ink);font-weight:700;border-bottom:1px dashed var(--red);padding:0 2px}
+#lgBody.bad{animation:shk .3s;border-left-color:var(--red)}
+#lgFrags{display:flex;flex-wrap:wrap;gap:8px}
+#lgFrags button{font-size:13px;padding:9px 11px;letter-spacing:.12em;text-transform:uppercase}
+#lgFrags button:disabled{border-color:var(--line);color:var(--dim)}
+#lgFrags button:active:not(:disabled){background:var(--ink);color:var(--bg)}
+#lgAct{display:flex;gap:10px}
+#lgAct button{flex:1;font-size:14px;padding:12px 0}
+#lgSubmit{border-color:var(--red);color:var(--red)}
+#lgSubmit:disabled,#lgClear:disabled{border-color:var(--dim);color:var(--dim)}
+#lgSubmit:active:not(:disabled){background:var(--red);color:var(--ink)}
+#lgSend{font-size:14px;padding:13px 0}
+#lgSend:active{background:var(--ink);color:var(--bg)}
+#lgNote{text-align:left;font-size:11px}
 footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);padding-top:8px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -196,6 +238,7 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
  <section id="sIdle" class="screen">
   <div id="linkState"><b>LINK ESTABLISHED</b></div>
   <div id="auRow"><button id="auBtn">TAP TO ENABLE AUDIO</button><input id="auVol" type="range" min="0" max="100" step="5" aria-label="Radio volume"></div>
+  <button id="lgBtn"><span>ENCRYPTED SHARDS</span><span id="lgBadge"></span></button>
   <div class="row" id="trRow"><span>TRACE</span><div class="bar"><div id="trFill"></div></div><span id="trVal">0</span></div>
   <div id="abil"></div>
   <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
@@ -226,6 +269,19 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
   <button id="abort">ABORT BREACH</button>
  </section>
  <footer id="slogan">THE MINISTRY SEES ALL</footer>
+</div>
+<div id="logs">
+ <div id="lgHead"><span><b>SHARDS</b> // <span id="lgWhere">INTERCEPTED</span></span><button id="lgClose">BACK</button></div>
+ <div id="lgList"></div>
+ <div id="lgEmpty" class="sub">NO SHARDS INTERCEPTED.<br>KAELEN MUST FIND THEM.</div>
+ <div id="lgView">
+  <div id="lgMeta"></div>
+  <div id="lgBody"></div>
+  <div id="lgFrags"></div>
+  <div id="lgAct"><button id="lgClear">CLEAR</button><button id="lgSubmit">SUBMIT</button></div>
+  <button id="lgSend">SEND TO KAELEN</button>
+  <div id="lgNote" class="sub"></div>
+ </div>
 </div>
 <div id="flash"></div>
 <div id="result"><h1 id="resTitle"></h1><div class="sub" id="resSub"></div></div>
@@ -290,13 +346,14 @@ function apply(s){
  feedback(s);
  events(s);
  last=s;
+ lgSync(s);
  var w=s.whisper;
  $("black").classList.toggle("show",!!w&&w.link==="blackout");
  if(w&&w.link==="blackout"){$("blackSub").textContent="CARRIER LOST // RETRY IN "+Math.ceil(w.timer)+"S";closePick()}
- if(w&&w.link==="reverse"){closePick();show("sRev");drawRev(w);return}
+ if(w&&w.link==="reverse"){closePick();lgShut();show("sRev");drawRev(w);return}
  revKey="";
  if(!s.active){show("sIdle");drawOps(s);return}
- closePick();
+ closePick();lgShut();
  show("sHack");
  $("abort").classList.toggle("show",!!s.remote);
  var pct=Math.min(100,100*s.bpm/Math.max(1,s.maxBpm));
@@ -329,11 +386,14 @@ var EVTXT={level:function(t){return "SECTOR "+t},hack_start:function(t){return "
  counter_ok:function(){return "COUNTER-HACK ACCEPTED"},counter_fail:function(){return "COUNTER-HACK REJECTED"},
  counter_timeout:function(){return "TRACE COMPLETE"},blackout_start:function(){return "BLACKOUT"},
  blackout_end:function(){return "CARRIER RESTORED"},trace_down:function(t){return "KAELEN CUT THE TRACE -"+t},
- cam_alert:function(){return "CAMERA ALARM // KAELEN SEEN"},cam_looped:function(){return "CAMERA ON LOOP"},cam_restored:function(){return "CAMERA FEED LIVE AGAIN"}};
-var EVWARN={cam_alert:1,ice_trace:1,ability_denied:1,reverse_start:1,counter_fail:1,counter_timeout:1,blackout_start:1,hack_error:1};
+ cam_alert:function(){return "CAMERA ALARM // KAELEN SEEN"},cam_looped:function(){return "CAMERA ON LOOP"},cam_restored:function(){return "CAMERA FEED LIVE AGAIN"},
+ log_new:function(t){return "SHARD INTERCEPTED: "+t.toUpperCase()},log_decrypted:function(t){return "DECRYPTED: "+t.toUpperCase()},
+ log_sent:function(t){return "SENT TO KAELEN: "+t.toUpperCase()},log_fail:function(){return "REDACTION FAILED // TRACE UP"}};
+var EVWARN={cam_alert:1,ice_trace:1,ability_denied:1,reverse_start:1,counter_fail:1,counter_timeout:1,blackout_start:1,hack_error:1,log_fail:1};
 var REASON={cooldown:"RECHARGING",busy:"LINE BUSY",target:"TARGET LOST",hacked:"ALREADY OPEN",reverse:"TRACE IN PROGRESS",
- blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
- wrong:"WRONG SIGNATURE",looped:"ALREADY LOOPED",nohack:"NOTHING TO ABORT",unknown:"UNKNOWN COMMAND",error:"RELAY ERROR"};
+)CNHTML",
+R"CNHTML( blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
+ wrong:"WRONG SIGNATURE",state:"ALREADY DECRYPTED",denied:"MINISTRY LOCK // CANNOT SEND",id:"SHARD LOST",answer:"BAD ANSWER",looped:"ALREADY LOOPED",nohack:"NOTHING TO ABORT",unknown:"UNKNOWN COMMAND",error:"RELAY ERROR"};
 
 function toast(msg,bad,ok){var t=$("toast");t.textContent=msg;t.classList.toggle("bad",!!bad);t.classList.toggle("ok",!!ok);t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove("on")},ok?2200:1600)}
 function win(msg){toast(msg,false,true);vib([30,40,30])}
@@ -387,8 +447,7 @@ function auUi(){
 }
 function auLevel(){return $("black").classList.contains("show")?AU_BLACK:AU_BASE+AU_TRACE*Math.max(0,Math.min(1,AU.trace))}
 function auSquelch(){if(!AU.ctx){return}var t=AU.ctx.currentTime,g=AU.burstG.gain;g.cancelScheduledValues(t);g.setValueAtTime(AU_SQUELCH,t);g.linearRampToValueAtTime(0,t+0.12)}
-)CNHTML",
-R"CNHTML(function auStatic(on){if(!AU.ctx){return}var t=AU.ctx.currentTime,g=AU.noiseG.gain;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(on?auLevel():0,t+0.05)}
+function auStatic(on){if(!AU.ctx){return}var t=AU.ctx.currentTime,g=AU.noiseG.gain;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(on?auLevel():0,t+0.05)}
 function auSetTrace(v){AU.trace=v;if(AU.live){auStatic(true)}}
 function auStop(cut){
  AU.tok++;
@@ -437,6 +496,7 @@ function events(s){
   else if(e.type==="cam_alert"){var fa=$("flash");fa.classList.add("on");setTimeout(function(){fa.classList.remove("on")},60);vib([100,50,100])}
   else if(e.type==="trace_down"){win("KAELEN CUT TRACE -"+(e.text||"0"))}
   else if(e.type==="blackout_start"){vib(600)}
+  else if(e.type==="log_new"){toast("ENCRYPTED SHARD INTERCEPTED");vib([40,40,40,40,40])}
   else if(e.type==="counter_fail"){var fl=$("flash");fl.classList.add("on");setTimeout(function(){fl.classList.remove("on")},60);vib(150)}
  });
  if(typeof s.seq==="number"&&s.seq>evSince&&!(s.events||[]).length){evSince=s.seq}
@@ -475,6 +535,99 @@ function drawOps(s){
   b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
   b.disabled=!a.on||a.left>0;
  });
+}
+
+/* Encrypted logs (step 5b). GET /logs whenever /state "logRev" changes. A locked log carries only the text
+   around the bars (parts), the bar lengths and the shuffled fragments; the PC checks the answer (fragment indices). */
+var LG={rev:-1,busy:false,list:[],open:-1,fill:{}};
+function lgSync(s){
+ if(typeof s.logRev!=="number"||s.logRev===LG.rev||LG.busy){return}
+ LG.busy=true;var want=s.logRev;
+ api("/logs").then(function(r){LG.rev=want;LG.list=r.logs||[];lgDraw()}).catch(function(){}).then(function(){LG.busy=false});
+}
+function lgFind(id){var o=null;LG.list.forEach(function(l){if(l.id===id){o=l}});return o}
+function lgFill(l){var f=LG.fill[l.id];if(!f||f.length!==l.bars.length){f=l.bars.map(function(){return -1});LG.fill[l.id]=f}return f}
+function lgDraw(){
+ var locked=0;LG.list.forEach(function(l){if(l.state==="locked"){locked++}});
+ var b=$("lgBtn");b.classList.toggle("show",LG.list.length>0);b.classList.toggle("new",locked>0);
+ $("lgBadge").textContent=locked>0?locked+" LOCKED":"";
+ if(!$("logs").classList.contains("show")){return}
+ var l=LG.open>=0?lgFind(LG.open):null;
+ if(l){lgView(l)}else{LG.open=-1;lgList()}
+}
+function lgShow(id){LG.open=id;$("logs").classList.add("show");$("logs").scrollTop=0;lgDraw()}
+function lgShut(){$("logs").classList.remove("show");LG.open=-1}
+function lgList(){
+ $("lgView").classList.remove("show");$("lgList").style.display="flex";
+ $("lgWhere").textContent="INTERCEPTED";$("lgClose").textContent="CLOSE";
+ $("lgEmpty").style.display=LG.list.length?"none":"block";
+ var box=$("lgList");box.innerHTML="";
+ LG.list.slice().reverse().forEach(function(l){
+  var b=document.createElement("button"),t=document.createElement("span"),m=document.createElement("small"),st=document.createElement("b");
+  b.className="lg "+l.state;t.textContent=String(l.title).toUpperCase();b.appendChild(t);
+  st.textContent=l.state==="locked"?"ENCRYPTED":(l.state==="codex"?"SENT TO KAELEN":"DECRYPTED");m.appendChild(st);
+  m.appendChild(document.createTextNode(" // "+String(l.author||"UNKNOWN").toUpperCase()+(l.state==="locked"?" // TRACE +"+l.cost:"")+(l.kind==="progression"?" // PRIORITY":"")));
+  b.appendChild(m);b.addEventListener("click",function(){vib(10);lgShow(l.id)});box.appendChild(b);
+ });
+}
+function lgView(l){
+ var locked=l.state==="locked",meta=$("lgMeta"),body=$("lgBody"),fb=$("lgFrags"),note="";
+ $("lgList").style.display="none";$("lgEmpty").style.display="none";$("lgView").classList.add("show");
+ $("lgWhere").textContent=locked?"REDACTED":"CLEAR TEXT";$("lgClose").textContent="BACK";
+ meta.innerHTML="";var bt=document.createElement("b"),st=document.createElement("span");
+ bt.textContent=String(l.title).toUpperCase();meta.appendChild(bt);
+ st.className="st";st.textContent=locked?"ENCRYPTED // LEVEL "+l.level:(l.state==="codex"?"IN KAELEN'S CODEX":"DECRYPTED");
+ meta.appendChild(st);meta.appendChild(document.createTextNode(" // "+String(l.author||"UNKNOWN").toUpperCase()));
+ body.innerHTML="";fb.innerHTML="";
+)CNHTML",
+R"CNHTML( fb.style.display=locked?"flex":"none";$("lgAct").style.display=locked?"flex":"none";
+ $("lgSend").style.display=l.state==="decrypted"&&l.canSend?"block":"none";
+ if(locked){
+  var f=lgFill(l),cur=f.indexOf(-1);
+  (l.parts||[]).forEach(function(p,i){
+   body.appendChild(document.createTextNode(p));
+   if(i>=l.bars.length){return}
+   var r=document.createElement("span");
+   r.className="rd"+(f[i]>=0?" fill":(i===cur?" cur":""));
+   if(f[i]>=0){r.textContent=l.frags[f[i]]}else{r.style.width=(Math.max(3,l.bars[i])+1)+"ch"}
+   r.addEventListener("click",function(){if(f[i]>=0){f[i]=-1;vib(10);lgView(l)}});
+   body.appendChild(r);
+  });
+  (l.frags||[]).forEach(function(w,j){
+   var b=document.createElement("button");b.textContent=w;b.disabled=f.indexOf(j)>=0;
+   b.addEventListener("click",function(){var k=f.indexOf(-1);if(k<0||f.indexOf(j)>=0){return}f[k]=j;vib(12);lgView(l)});
+   fb.appendChild(b);
+  });
+  $("lgSubmit").disabled=cur>=0;$("lgClear").disabled=f.every(function(x){return x<0});
+  note="TAP THE WORDS IN READING ORDER. TAP A FILLED BAR TO TAKE IT BACK. DECRYPTING COSTS TRACE +"+l.cost+"; A WRONG ANSWER ALSO RAISES TRACE."+(l.mistakes?" FAILED ATTEMPTS: "+l.mistakes+".":"");
+ }else{
+  body.textContent=l.body||"";
+  if(l.ai){note="DECRYPTED BY THE RELAY AI WHILE YOU WERE OFF THE LINE."}
+  else if(l.state==="decrypted"&&!l.canSend){note="MINISTRY LOCK: THIS ONE STAYS ON YOUR SCREEN."}
+  else if(l.state==="decrypted"){note="KAELEN CANNOT READ IT UNTIL YOU SEND IT."}
+ }
+ $("lgNote").textContent=note;
+}
+function lgSubmit(){
+ var l=lgFind(LG.open);if(!l||l.state!=="locked"){return}
+ var f=lgFill(l);if(f.indexOf(-1)>=0){return}
+ $("lgSubmit").disabled=true;vib(20);
+ api("/decrypt?id="+l.id+"&answer="+f.join(","),"POST").then(function(r){
+  if(r.ok){delete LG.fill[l.id];LG.rev=-1;win("SHARD DECRYPTED");vib([60,40,200]);return}
+  if(r.reason==="wrong"){
+   delete LG.fill[l.id];LG.rev=-1;
+   var fl=$("flash"),b=$("lgBody");fl.classList.add("on");setTimeout(function(){fl.classList.remove("on")},60);vib([150,60,150]);
+   toast("REDACTION FAILED // TRACE UP",true);lgView(l);b.classList.remove("bad");void b.offsetWidth;b.classList.add("bad");return;
+  }
+  toast(REASON[r.reason]||String(r.reason||"DENIED").toUpperCase(),true);lgView(l);
+ }).catch(function(){toast("NO CARRIER",true);lgView(l)});
+}
+function lgSend(){
+ var l=lgFind(LG.open);if(!l){return}
+ $("lgSend").disabled=true;vib(20);
+ api("/codex?id="+l.id,"POST").then(function(r){
+  if(r.ok){LG.rev=-1;win("SENT TO KAELEN")}else{toast(REASON[r.reason]||String(r.reason||"DENIED").toUpperCase(),true)}
+ }).catch(function(){toast("NO CARRIER",true)}).then(function(){$("lgSend").disabled=false});
 }
 
 function useAbility(a){
@@ -613,8 +766,7 @@ function revPress(d){
 
 function drawChips(seq,step){
  var c=$("chips");c.innerHTML="";
-)CNHTML",
-R"CNHTML( (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
+ (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
 }
 
 function wire(type,g){
@@ -656,7 +808,8 @@ function drawBoard(p){
  }
  var sy=p.source*100+50,ty=p.target*100+50,W=n*100;
  srcEl.setAttribute("d","M-30 "+(sy-16)+" L-4 "+sy+" L-30 "+(sy+16)+" Z");
- tgtEl.setAttribute("d","M"+(W+4)+" "+(ty-16)+" L"+(W+30)+" "+ty+" L"+(W+4)+" "+(ty+16)+" Z");
+)CNHTML",
+R"CNHTML( tgtEl.setAttribute("d","M"+(W+4)+" "+(ty-16)+" L"+(W+30)+" "+ty+" L"+(W+4)+" "+(ty+16)+" Z");
  tgtEl.classList.toggle("lit",!!p.solved);
  $("board").classList.toggle("trace",!!p.ice);
 }
@@ -688,6 +841,11 @@ document.addEventListener("pointerdown",function(){if(AU.on&&!(AU.ctx&&AU.ctx.st
 document.addEventListener("visibilitychange",function(){if(document.hidden){auStop(false)}});
 auUi();
 $("mapCancel").addEventListener("click",disarm);
+$("lgBtn").addEventListener("click",function(){vib(10);closePick();lgShow(-1)});
+$("lgClose").addEventListener("click",function(){if(LG.open>=0){lgShow(-1)}else{lgShut()}});
+$("lgSubmit").addEventListener("click",lgSubmit);
+$("lgClear").addEventListener("click",function(){var l=lgFind(LG.open);if(l){delete LG.fill[l.id];lgView(l)}});
+$("lgSend").addEventListener("click",lgSend);
 $("map").addEventListener("pointerdown",mapTap);
 setInterval(pollMap,200);
 window.addEventListener("resize",drawMap);

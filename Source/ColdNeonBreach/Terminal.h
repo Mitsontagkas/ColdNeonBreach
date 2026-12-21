@@ -92,6 +92,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terminal|Fallback")
 	FHackingProtocolRow FallbackProtocol;
 
+	/** Optional DT_Logs row found when this terminal is hacked (Whisper Ops step 5b). Encrypted rows go to Whisper's phone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terminal|Logs", meta = (RowType = "/Script/ColdNeonBreach.CNLogRow"))
+	FDataTableRowHandle LogOnHack;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terminal|State")
 	bool bIsHacked = false;
 
