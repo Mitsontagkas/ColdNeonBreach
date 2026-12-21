@@ -6,6 +6,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/ArrowComponent.h"
 #include "GameFramework/Pawn.h"
+#include "Engine/World.h"
 
 ACNCheckpoint::ACNCheckpoint()
 {
@@ -50,7 +51,9 @@ TArray<FString> ACNCheckpoint::GetLevelPackageNames() const
 	TArray<FString> Names;
 	for (const TSoftObjectPtr<UWorld>& Level : LevelsToLoad)
 	{
-		const FString PackageName = Level.ToSoftObjectPath().GetLongPackageName();
+		// In PIE the soft path is fixed up to "/Game/.../UEDPIE_0_L_Zone"; the subsystem compares
+		// against streaming package names with the PIE prefix removed, so strip it here too.
+		const FString PackageName = UWorld::RemovePIEPrefix(Level.ToSoftObjectPath().GetLongPackageName());
 		if (!PackageName.IsEmpty())
 		{
 			Names.AddUnique(PackageName);
