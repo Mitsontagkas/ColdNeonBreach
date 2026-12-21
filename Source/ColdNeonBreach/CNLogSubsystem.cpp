@@ -599,17 +599,17 @@ FString UCNLogSubsystem::BuildPhoneJson() const
 		const FCNLogEntry& Entry = Entries[Id];
 		const FPuzzle& Puzzle = Puzzles[Id];
 
-		const TSharedRef<FJsonObject> LogJson = MakeShared<FJsonObject>();
-		LogJson->SetNumberField(TEXT("id"), Id);
-		LogJson->SetStringField(TEXT("title"), Row->Title.ToString());
-		LogJson->SetStringField(TEXT("author"), Row->Author.ToString());
-		LogJson->SetStringField(TEXT("kind"), Row->Kind == ECNLogKind::Progression ? TEXT("progression") : TEXT("lore"));
-		LogJson->SetStringField(TEXT("state"), CNLogUtil::StateCode(Entry.State));
-		LogJson->SetNumberField(TEXT("level"), FMath::Clamp(Row->RedactionLevel, 1, 3));
-		LogJson->SetNumberField(TEXT("cost"), FMath::RoundToInt(Row->TraceCost));
-		LogJson->SetNumberField(TEXT("mistakes"), Entry.Mistakes);
-		LogJson->SetBoolField(TEXT("canSend"), Row->bAllowCodexPush);
-		LogJson->SetBoolField(TEXT("ai"), Entry.bAutoDecrypted);
+		const TSharedRef<FJsonObject> EntryJson = MakeShared<FJsonObject>();
+		EntryJson->SetNumberField(TEXT("id"), Id);
+		EntryJson->SetStringField(TEXT("title"), Row->Title.ToString());
+		EntryJson->SetStringField(TEXT("author"), Row->Author.ToString());
+		EntryJson->SetStringField(TEXT("kind"), Row->Kind == ECNLogKind::Progression ? TEXT("progression") : TEXT("lore"));
+		EntryJson->SetStringField(TEXT("state"), CNLogUtil::StateCode(Entry.State));
+		EntryJson->SetNumberField(TEXT("level"), FMath::Clamp(Row->RedactionLevel, 1, 3));
+		EntryJson->SetNumberField(TEXT("cost"), FMath::RoundToInt(Row->TraceCost));
+		EntryJson->SetNumberField(TEXT("mistakes"), Entry.Mistakes);
+		EntryJson->SetBoolField(TEXT("canSend"), Row->bAllowCodexPush);
+		EntryJson->SetBoolField(TEXT("ai"), Entry.bAutoDecrypted);
 
 		if (Entry.State == ECNLogState::Locked)
 		{
@@ -621,15 +621,15 @@ FString UCNLogSubsystem::BuildPhoneJson() const
 			TArray<TSharedPtr<FJsonValue>> FragmentsJson;
 			for (const FString& Fragment : Puzzle.Fragments) FragmentsJson.Add(MakeShared<FJsonValueString>(Fragment));
 
-			LogJson->SetArrayField(TEXT("parts"), PartsJson);
-			LogJson->SetArrayField(TEXT("bars"), BarsJson);
-			LogJson->SetArrayField(TEXT("frags"), FragmentsJson);
+			EntryJson->SetArrayField(TEXT("parts"), PartsJson);
+			EntryJson->SetArrayField(TEXT("bars"), BarsJson);
+			EntryJson->SetArrayField(TEXT("frags"), FragmentsJson);
 		}
 		else
 		{
-			LogJson->SetStringField(TEXT("body"), StripBrackets(Row->Body.ToString()));
+			EntryJson->SetStringField(TEXT("body"), StripBrackets(Row->Body.ToString()));
 		}
-		LogsJson.Add(MakeShared<FJsonValueObject>(LogJson));
+		LogsJson.Add(MakeShared<FJsonValueObject>(EntryJson));
 	}
 	Root->SetArrayField(TEXT("logs"), LogsJson);
 
