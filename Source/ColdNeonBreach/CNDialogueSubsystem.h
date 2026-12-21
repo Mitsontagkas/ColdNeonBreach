@@ -85,7 +85,10 @@ struct COLDNEONBREACH_API FCNDialogueRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Audio")
 	TObjectPtr<USoundBase> PCSound = nullptr;
 
-	/** File name in CompanionAudio/ that the phone plays (step 5), e.g. kaelen_spotted_01.mp3. */
+	/**
+	 * File in <Project>/CompanionAudio/ that the phone plays (step 5), e.g. K_CamAlert_01.mp3.
+	 * Empty = "<RowName>.mp3". Whisper rows are never played on the phone (it is the phone player's own voice).
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Audio")
 	FString PhoneAudioFile;
 

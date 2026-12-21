@@ -30,6 +30,9 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonCompanion"
 
@@ -182,6 +185,51 @@ namespace CNCompanion
 		return MakeJson(FString::Printf(TEXT("{\"error\":\"%s\"}"), *Error), Code);
 	}
 
+	/**
+	 * Phone voice files are plain MP3 files, not Content assets, so the phone gets the bytes as they are.
+	 * Looked up in <Project>/CompanionAudio/ (next to the .uproject; in a packaged build next to the
+	 * game's Content folder), then in Content/CompanionAudio/ (for "Additional Non-Asset Directories to Copy").
+	 */
+	static const TCHAR* AudioFolder = TEXT("CompanionAudio");
+	static constexpr int64 MaxAudioFileBytes = 4 * 1024 * 1024;
+	static constexpr int64 MaxAudioCacheBytes = 32 * 1024 * 1024;
+
+	static FString GetAudioDir()
+	{
+		const FString ProjectAudio = FPaths::Combine(FPaths::ProjectDir(), AudioFolder);
+		if (IFileManager::Get().DirectoryExists(*ProjectAudio))
+		{
+			return ProjectAudio;
+		}
+		const FString ContentAudio = FPaths::Combine(FPaths::ProjectContentDir(), AudioFolder);
+		return IFileManager::Get().DirectoryExists(*ContentAudio) ? ContentAudio : ProjectAudio;
+	}
+
+	/**
+	 * The phone may only ask for a bare file name: ASCII letters, digits, '_' and '-', one dot and a
+	 * known audio extension. No slashes, no "..", so nothing outside CompanionAudio/ can be read.
+	 * Returns the Content-Type, or nullptr when the name is refused.
+	 */
+	static const TCHAR* AudioContentType(const FString& FileName)
+	{
+		if (FileName.Len() < 5 || FileName.Len() > 80) return nullptr;
+
+		int32 Dots = 0;
+		for (const TCHAR C : FileName)
+		{
+			if (C == TEXT('.')) { ++Dots; continue; }
+			const bool bAllowed = (C >= TEXT('a') && C <= TEXT('z')) || (C >= TEXT('A') && C <= TEXT('Z'))
+				|| (C >= TEXT('0') && C <= TEXT('9')) || C == TEXT('_') || C == TEXT('-');
+			if (!bAllowed) return nullptr;
+		}
+		if (Dots != 1) return nullptr;
+
+		if (FileName.EndsWith(TEXT(".mp3"))) return TEXT("audio/mpeg");
+		if (FileName.EndsWith(TEXT(".ogg"))) return TEXT("audio/ogg");
+		if (FileName.EndsWith(TEXT(".wav"))) return TEXT("audio/wav");
+		return nullptr;
+	}
+
 	static const TCHAR* TileTypeCode(ECNRouteTileType Type)
 	{
 		switch (Type)
@@ -331,6 +379,7 @@ bool UCNCompanionSubsystem::StartServer()
 		{ TEXT("/rotate"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Rotate },
 		{ TEXT("/ability"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Ability },
 		{ TEXT("/map"),    EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Map },
+		{ TEXT("/audio"),  EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Audio },
 	};
 
 	for (const FRouteDef& Def : Routes)
@@ -371,6 +420,14 @@ bool UCNCompanionSubsystem::StartServer()
 	CompanionUrl = FString::Printf(TEXT("http://%s:%d%s"), *FindLanAddress(), Port, CNCompanion::PagePath);
 
 	UE_LOG(LogCNHacking, Log, TEXT("Companion: open %s on the phone, pairing code %s"), *CompanionUrl, *PairCode);
+
+	{
+		// Helps when the phone stays silent: the folder is easy to put in the wrong place.
+		const FString AudioDir = FPaths::ConvertRelativePathToFull(CNCompanion::GetAudioDir());
+		TArray<FString> AudioFiles;
+		IFileManager::Get().FindFiles(AudioFiles, *FPaths::Combine(AudioDir, TEXT("*.mp3")), true, false);
+		UE_LOG(LogCNHacking, Log, TEXT("Companion: %d phone voice file(s) (.mp3) in %s"), AudioFiles.Num(), *AudioDir);
+	}
 	BroadcastStatus();
 	return true;
 }
@@ -507,6 +564,10 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 	if (InRoute == ECNCompanionRoute::Map)
 	{
 		return MakeMapResponse();
+	}
+	if (InRoute == ECNCompanionRoute::Audio)
+	{
+		return ProcessAudio(Query);
 	}
 
 	UTacticalComponent* Tactical = GetTactical();
@@ -1102,6 +1163,56 @@ AActor* UCNCompanionSubsystem::FindMapActor(int32 MapId) const
 {
 	const TWeakObjectPtr<AActor>* Found = MapIdToActor.Find(MapId);
 	return Found ? Found->Get() : nullptr;
+}
+
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessAudio(const TMap<FString, FString>& Query)
+{
+	const FString* FileParam = Query.Find(TEXT("f"));
+	const FString FileName = FileParam ? *FileParam : FString();
+	const TCHAR* ContentType = CNCompanion::AudioContentType(FileName);
+	if (!ContentType)
+	{
+		return CNCompanion::MakeError(TEXT("file"), EHttpServerResponseCodes::BadRequest);
+	}
+
+	const FString Key = FileName.ToLower();
+	const TArray<uint8>* Cached = AudioCache.Find(Key);
+	if (!Cached)
+	{
+		const FString Path = FPaths::Combine(CNCompanion::GetAudioDir(), FileName);
+		const int64 Size = IFileManager::Get().FileSize(*Path);
+		if (Size <= 0)
+		{
+			UE_LOG(LogCNHacking, Warning, TEXT("Companion: phone audio %s not found (%s)"), *FileName, *FPaths::ConvertRelativePathToFull(Path));
+			return CNCompanion::MakeError(TEXT("notfound"), EHttpServerResponseCodes::NotFound);
+		}
+		if (Size > CNCompanion::MaxAudioFileBytes)
+		{
+			UE_LOG(LogCNHacking, Warning, TEXT("Companion: phone audio %s is %lld bytes, the limit is %lld"), *FileName, Size, CNCompanion::MaxAudioFileBytes);
+			return CNCompanion::MakeError(TEXT("toolarge"), EHttpServerResponseCodes::BadRequest);
+		}
+
+		TArray<uint8> Bytes;
+		if (!FFileHelper::LoadFileToArray(Bytes, *Path))
+		{
+			UE_LOG(LogCNHacking, Warning, TEXT("Companion: could not read phone audio %s"), *FileName);
+			return CNCompanion::MakeError(TEXT("read"), EHttpServerResponseCodes::ServerError);
+		}
+
+		if (AudioCacheBytes + Bytes.Num() > CNCompanion::MaxAudioCacheBytes)
+		{
+			AudioCache.Reset();
+			AudioCacheBytes = 0;
+		}
+		AudioCacheBytes += Bytes.Num();
+		Cached = &AudioCache.Add(Key, MoveTemp(Bytes));
+	}
+
+	TArray<uint8> Body = *Cached;
+	TUniquePtr<FHttpServerResponse> Response = FHttpServerResponse::Create(MoveTemp(Body), FString(ContentType));
+	// The file does not change during a run; let the phone keep it instead of fetching it per line.
+	Response->Headers.Add(TEXT("Cache-Control"), TArray<FString>{ TEXT("private, max-age=600") });
+	return Response;
 }
 
 TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeMapResponse()

@@ -8,6 +8,7 @@
 //   GET /state?since=<seq>, POST /input?digit=1-4, POST /rotate?x=&y=,
 //   GET /map (live schematic map, tap targeting), POST /ability?name=&target=&arg= (Whisper Ops abilities, counter-hack, abort).
 //   Events "say" (speaker|NAME|seconds|audiofile|subtitle) and "say_cut" drive the dialogue subtitle (step 4).
+//   GET /audio?f=<file> (step 5): the "say" audiofile (Kaelen / PA only) played through a Web Audio radio chain.
 
 namespace
 {
@@ -168,6 +169,13 @@ svg.shake{animation:shk .25s}
 #sayWho{font-size:10px;letter-spacing:.3em;color:var(--dim);margin-bottom:5px}
 #sayWho b{color:var(--ink);font-weight:700}
 #sayTxt{font-size:14px;line-height:1.45;color:var(--ink);letter-spacing:.02em;min-height:1.45em}
+#auRow{display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:.18em;color:var(--ash)}
+#auBtn{flex:0 0 auto;font-size:11px;padding:7px 10px;letter-spacing:.18em;border-color:var(--dim);color:var(--ash)}
+#auBtn.need{border-color:var(--red);color:var(--red);animation:rec 1.2s steps(1) infinite}
+#auBtn.on{border-color:var(--ink);color:var(--ink)}
+)CNHTML",
+R"CNHTML(#auVol{flex:1;accent-color:#e9e4d6;height:18px;min-width:0}
+#auVol.off{opacity:.25}
 footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);padding-top:8px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -177,8 +185,7 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
  <div id="lost">CARRIER LOST. RETRYING...</div>
 
  <section id="sPair" class="screen">
-)CNHTML",
-R"CNHTML(  <div class="stamp">RESTRICTED</div>
+  <div class="stamp">RESTRICTED</div>
   <h1>IDENTIFY DEVICE</h1>
   <div class="sub">ENTER THE 4-DIGIT CODE<br>SHOWN ON THE TERMINAL HUD</div>
   <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
@@ -188,6 +195,7 @@ R"CNHTML(  <div class="stamp">RESTRICTED</div>
 
  <section id="sIdle" class="screen">
   <div id="linkState"><b>LINK ESTABLISHED</b></div>
+  <div id="auRow"><button id="auBtn">TAP TO ENABLE AUDIO</button><input id="auVol" type="range" min="0" max="100" step="5" aria-label="Radio volume"></div>
   <div class="row" id="trRow"><span>TRACE</span><div class="bar"><div id="trFill"></div></div><span id="trVal">0</span></div>
   <div id="abil"></div>
   <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
@@ -342,8 +350,74 @@ function say(t){
  var step=Math.max(12,Math.min(40,dur*600/Math.max(1,txt.length)));
  sayTy=setInterval(function(){i+=1;el.textContent=txt.slice(0,i);if(i>=txt.length){clearInterval(sayTy)}},step);
  clearTimeout(sayT);sayT=setTimeout(sayOff,dur*1000+300);
+ auPlay(p[3]);
 }
 function sayOff(){clearInterval(sayTy);clearTimeout(sayT);$("say").classList.remove("on")}
+
+/* Phone audio (step 5). Kaelen and PA lines carry a file (GET /audio); Whisper lines never do.
+   The voice goes through a radio chain like MS_RadioVoice on the PC: band-pass 300-3400 Hz, soft clip,
+   static that follows Trace (full static in blackout) and a squelch burst on key-up / key-down.
+   Browsers only start audio after a tap, hence TAP TO ENABLE AUDIO. */
+var AU={ctx:null,on:localStorage.getItem("cnAudio")!=="0",vol:parseFloat(localStorage.getItem("cnVol")||"0.85"),buf:{},miss:{},src:null,live:false,tok:0,trace:0,master:null,noiseG:null,burstG:null};
+var AU_BASE=0.02,AU_TRACE=0.08,AU_BLACK=0.35,AU_SQUELCH=0.15;
+function auNoise(c,sec){var n=Math.floor(c.sampleRate*sec),b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);for(var i=0;i<n;i++){d[i]=Math.random()*2-1}return b}
+function auBuild(){
+ var C=window.AudioContext||window.webkitAudioContext;if(!C){return false}
+ var c=new C();AU.ctx=c;
+ AU.master=c.createGain();AU.master.gain.value=AU.on?AU.vol:0;AU.master.connect(c.destination);
+ var hp=c.createBiquadFilter();hp.type="highpass";hp.frequency.value=1500;hp.connect(AU.master);
+ AU.noiseG=c.createGain();AU.noiseG.gain.value=0;AU.noiseG.connect(hp);
+ AU.burstG=c.createGain();AU.burstG.gain.value=0;AU.burstG.connect(hp);
+ var ns=c.createBufferSource();ns.buffer=auNoise(c,2);ns.loop=true;ns.connect(AU.noiseG);ns.connect(AU.burstG);ns.start();
+ return true;
+}
+function auUnlock(){
+ if(!AU.on){auUi();return}
+ if(!AU.ctx&&!auBuild()){auUi();return}
+ if(AU.ctx.state!=="running"){var r=AU.ctx.resume();if(r&&r.then){r.then(auUi,auUi)}}
+ auUi();
+}
+function auReady(){return !!(AU.ctx&&AU.on&&AU.ctx.state==="running")}
+function auUi(){
+ var b=$("auBtn"),need=AU.on&&!(AU.ctx&&AU.ctx.state==="running");
+ b.textContent=!AU.on?"AUDIO OFF":(need?"TAP TO ENABLE AUDIO":"AUDIO ON");
+ b.className=!AU.on?"":(need?"need":"on");
+ $("auVol").classList.toggle("off",!AU.on);
+ if(AU.master){AU.master.gain.value=AU.on?AU.vol:0}
+}
+function auLevel(){return $("black").classList.contains("show")?AU_BLACK:AU_BASE+AU_TRACE*Math.max(0,Math.min(1,AU.trace))}
+function auSquelch(){if(!AU.ctx){return}var t=AU.ctx.currentTime,g=AU.burstG.gain;g.cancelScheduledValues(t);g.setValueAtTime(AU_SQUELCH,t);g.linearRampToValueAtTime(0,t+0.12)}
+)CNHTML",
+R"CNHTML(function auStatic(on){if(!AU.ctx){return}var t=AU.ctx.currentTime,g=AU.noiseG.gain;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(on?auLevel():0,t+0.05)}
+function auSetTrace(v){AU.trace=v;if(AU.live){auStatic(true)}}
+function auStop(cut){
+ AU.tok++;
+ if(AU.src){try{AU.src.onended=null;AU.src.stop()}catch(e){}AU.src=null}
+ if(AU.live){AU.live=false;auStatic(false);if(cut){auSquelch()}}
+}
+function auDecode(ab){return new Promise(function(res,rej){var p=AU.ctx.decodeAudioData(ab,res,rej);if(p&&p.then){p.then(res,rej)}})}
+function auLoad(f){
+ if(AU.buf[f]){return Promise.resolve(AU.buf[f])}
+ return fetch("/audio?f="+encodeURIComponent(f)+"&code="+encodeURIComponent(code))
+  .then(function(r){if(!r.ok){var e=new Error("http "+r.status);e.status=r.status;throw e}return r.arrayBuffer()})
+  .then(auDecode).then(function(b){AU.buf[f]=b;return b});
+}
+function auPlay(f){
+ auStop(false);
+ if(!f||AU.miss[f]||!auReady()){return}
+ var tok=AU.tok;
+ auLoad(f).then(function(b){
+  if(tok!==AU.tok||!auReady()){return}
+  var c=AU.ctx,s=c.createBufferSource();s.buffer=b;
+  var hp=c.createBiquadFilter();hp.type="highpass";hp.frequency.value=300;
+  var lp=c.createBiquadFilter();lp.type="lowpass";lp.frequency.value=3400;
+  var ws=c.createWaveShaper(),k=3,n=1024,cv=new Float32Array(n);for(var i=0;i<n;i++){var x=i*2/(n-1)-1;cv[i]=(1+k)*x/(1+k*Math.abs(x))}ws.curve=cv;
+  var vg=c.createGain();vg.gain.value=0.7;
+  s.connect(hp);hp.connect(lp);lp.connect(ws);ws.connect(vg);vg.connect(AU.master);
+  s.onended=function(){if(AU.src===s){AU.src=null;AU.live=false;auStatic(false);auSquelch()}};
+  AU.src=s;AU.live=true;auSquelch();auStatic(true);s.start();
+ }).catch(function(e){if(e&&e.status){AU.miss[f]=1}if(window.console){console.warn("audio",f,e&&e.message)}});
+}
 
 function events(s){
  if(s.epoch===undefined||!s.events){return}
@@ -353,7 +427,7 @@ function events(s){
  (s.events||[]).forEach(function(e){
   if(e.seq<=evSince){return}
   evSince=e.seq;
-  if(e.type==="say"||e.type==="say_cut"){if(live){if(e.type==="say"){say(e.text||"")}else{sayOff()}}return}
+  if(e.type==="say"||e.type==="say_cut"){if(live){if(e.type==="say"){say(e.text||"")}else{sayOff();auStop(true)}}return}
   var f=EVTXT[e.type],txt=f?f(e.text||""):(e.type.toUpperCase()+(e.text?" "+e.text:""));
   feed.unshift({t:txt,w:!!EVWARN[e.type]});
   if(!live){return}
@@ -381,6 +455,7 @@ function drawOps(s){
  $("linkState").innerHTML="<b>WHISPER</b> // CHANNEL OPEN";
  var hot=w.trace>=70;
  $("trFill").style.width=Math.min(100,w.trace)+"%";$("trFill").classList.toggle("hot",hot);
+ auSetTrace(w.trace/100);
  $("trVal").textContent=w.trace;$("trVal").classList.toggle("hot",hot);
  var key=w.abilities.map(function(a){return a.name}).join("|");
  var box=$("abil");
@@ -397,8 +472,7 @@ function drawOps(s){
  w.abilities.forEach(function(a,i){
   var b=box.children[i];if(!b){return}
   b.children[0].textContent=a.label;
-)CNHTML",
-R"CNHTML(  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
+  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
   b.disabled=!a.on||a.left>0;
  });
 }
@@ -539,7 +613,8 @@ function revPress(d){
 
 function drawChips(seq,step){
  var c=$("chips");c.innerHTML="";
- (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
+)CNHTML",
+R"CNHTML( (seq||[]).forEach(function(d,i){var e=document.createElement("div");e.className="chip"+(i<step?" done":(i===step?" cur":""));e.textContent=i<step?d:(i===step?"?":"\u2022");c.appendChild(e)});
 }
 
 function wire(type,g){
@@ -603,6 +678,15 @@ function press(d){
 
 Array.prototype.forEach.call(document.querySelectorAll("#pad button"),function(b){b.addEventListener("pointerdown",function(ev){ev.preventDefault();press(b.getAttribute("data-d"))})});
 $("pairBtn").addEventListener("click",pair);
+$("auBtn").addEventListener("click",function(){
+ if(AU.on&&!(AU.ctx&&AU.ctx.state==="running")){auUnlock();return}
+ AU.on=!AU.on;localStorage.setItem("cnAudio",AU.on?"1":"0");if(!AU.on){auStop(false)}auUnlock();
+});
+$("auVol").value=Math.round(AU.vol*100);
+$("auVol").addEventListener("input",function(){AU.vol=$("auVol").value/100;localStorage.setItem("cnVol",String(AU.vol));if(!AU.on){AU.on=true;localStorage.setItem("cnAudio","1")}auUnlock()});
+document.addEventListener("pointerdown",function(){if(AU.on&&!(AU.ctx&&AU.ctx.state==="running")){auUnlock()}},true);
+document.addEventListener("visibilitychange",function(){if(document.hidden){auStop(false)}});
+auUi();
 $("mapCancel").addEventListener("click",disarm);
 $("map").addEventListener("pointerdown",mapTap);
 setInterval(pollMap,200);

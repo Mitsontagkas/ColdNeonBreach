@@ -390,9 +390,21 @@ void UCNDialogueSubsystem::StartLine(FName RowName, const FCNDialogueRow& Row)
 	// Phone subtitle: "speaker|NAME|seconds|audiofile|text" (text last, it may be long).
 	if (UCNCompanionSubsystem* Subsystem = Companion.Get())
 	{
+		// Phone audio (step 5): the phone plays Kaelen and the PA, never Whisper (the phone player
+		// is Whisper; her voice is heard on the PC). Empty PhoneAudioFile = "<RowName>.mp3".
+		FString PhoneAudio;
+		if (Row.Speaker != ECNSpeaker::Whisper)
+		{
+			PhoneAudio = Row.PhoneAudioFile.TrimStartAndEnd();
+			if (PhoneAudio.IsEmpty())
+			{
+				PhoneAudio = RowName.ToString() + TEXT(".mp3");
+			}
+		}
+
 		const FString Payload = FString::Printf(TEXT("%s|%s|%.1f|%s|%s"), Code,
 			*CNDialogue::Clean(SpeakerName.ToString()), Duration,
-			*CNDialogue::Clean(Row.PhoneAudioFile), *CNDialogue::Clean(Row.Subtitle.ToString()));
+			*CNDialogue::Clean(PhoneAudio), *CNDialogue::Clean(Row.Subtitle.ToString()));
 		Subsystem->PushEvent(FName("say"), Payload);
 	}
 }

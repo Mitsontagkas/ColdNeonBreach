@@ -29,7 +29,8 @@ enum class ECNCompanionRoute : uint8
 	Input,
 	Rotate,
 	Ability,
-	Map
+	Map,
+	Audio
 };
 
 /**
@@ -216,6 +217,8 @@ private:
 	TUniquePtr<FHttpServerResponse> MakeStateResponse(const TMap<FString, FString>& Query);
 	TUniquePtr<FHttpServerResponse> ProcessAbility(const TMap<FString, FString>& Query);
 	TUniquePtr<FHttpServerResponse> MakeMapResponse();
+	/** GET /audio?f=<file>: serves a voice file from <Project>/CompanionAudio/ to the phone (step 5). */
+	TUniquePtr<FHttpServerResponse> ProcessAudio(const TMap<FString, FString>& Query);
 	FString BuildMapJson();
 	bool StartServer();
 	void StopServer();
@@ -227,6 +230,10 @@ private:
 	bool bListening = false;
 	FString PairCode;
 	FString CompanionUrl;
+
+	// --- Phone audio (step 5): files read once per run, keyed by lower-case file name ---
+	TMap<FString, TArray<uint8>> AudioCache;
+	int64 AudioCacheBytes = 0;
 
 	// --- Phone link ---
 	double LastPhoneRequestTime = -1000.0;
