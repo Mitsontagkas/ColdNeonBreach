@@ -4,6 +4,7 @@
 #include "CNCompanionPage.h"
 #include "CNMessageSubsystem.h"
 #include "CNWhisperOpsComponent.h"
+#include "CNLogSubsystem.h"
 #include "ColdNeonBreach.h"
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
@@ -380,6 +381,9 @@ bool UCNCompanionSubsystem::StartServer()
 		{ TEXT("/ability"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Ability },
 		{ TEXT("/map"),    EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Map },
 		{ TEXT("/audio"),  EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Audio },
+		{ TEXT("/logs"),   EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Logs },
+		{ TEXT("/decrypt"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Decrypt },
+		{ TEXT("/codex"),  EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Codex },
 	};
 
 	for (const FRouteDef& Def : Routes)
@@ -569,6 +573,10 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 	{
 		return ProcessAudio(Query);
 	}
+	if (InRoute == ECNCompanionRoute::Logs || InRoute == ECNCompanionRoute::Decrypt || InRoute == ECNCompanionRoute::Codex)
+	{
+		return ProcessLogs(InRoute, Query);
+	}
 
 	UTacticalComponent* Tactical = GetTactical();
 
@@ -643,6 +651,12 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse(const T
 		const TSharedRef<FJsonObject> WhisperJson = MakeShared<FJsonObject>();
 		Ops->WriteStateJson(WhisperJson);
 		Root->SetObjectField(TEXT("whisper"), WhisperJson);
+	}
+
+	// Step 5b: the phone re-reads GET /logs when this changes.
+	if (const UCNLogSubsystem* Logs = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCNLogSubsystem>() : nullptr)
+	{
+		Root->SetNumberField(TEXT("logRev"), Logs->GetRevision());
 	}
 
 	// Event queue. Without ?since= only the cursor is sent (first poll / old page).
@@ -1010,6 +1024,74 @@ int32 UCNCompanionSubsystem::PushEvent(FName Type, const FString& Text, AActor* 
 	// Listeners may push events of their own (dialogue -> "say"), so nothing below may touch Events.
 	OnEventPushed.Broadcast(Type, Text, Subject);
 	return Seq;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Whisper Ops: encrypted logs (step 5b)
+// -------------------------------------------------------------------------------------------------
+
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessLogs(ECNCompanionRoute InRoute, const TMap<FString, FString>& Query)
+{
+	UCNLogSubsystem* Logs = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCNLogSubsystem>() : nullptr;
+	if (!Logs)
+	{
+		return CNCompanion::MakeError(TEXT("unavailable"), EHttpServerResponseCodes::ServerError);
+	}
+
+	if (InRoute == ECNCompanionRoute::Logs)
+	{
+		return CNCompanion::MakeJson(Logs->BuildPhoneJson());
+	}
+
+	int32 Id = INDEX_NONE;
+	if (!CNCompanion::ParseInt(Query.Find(TEXT("id")), Id))
+	{
+		return CNCompanion::MakeError(TEXT("id"), EHttpServerResponseCodes::BadRequest);
+	}
+
+	bool bOk = false;
+	FString Reason;
+	const UWorld* World = GetGameInstance()->GetWorld();
+	if (World && World->IsPaused())
+	{
+		Reason = TEXT("paused");
+	}
+	else if (InRoute == ECNCompanionRoute::Decrypt)
+	{
+		// Answer = fragment indices in bar order, e.g. "3,0,5". Only digits and commas.
+		const FString* AnswerText = Query.Find(TEXT("answer"));
+		bool bValidAnswer = AnswerText && !AnswerText->IsEmpty() && AnswerText->Len() <= 64;
+		for (int32 I = 0; bValidAnswer && I < AnswerText->Len(); ++I)
+		{
+			const TCHAR Char = (*AnswerText)[I];
+			bValidAnswer = FChar::IsDigit(Char) || Char == TEXT(',');
+		}
+		if (!bValidAnswer)
+		{
+			return CNCompanion::MakeError(TEXT("answer"), EHttpServerResponseCodes::BadRequest);
+		}
+		bOk = Logs->TryDecrypt(Id, *AnswerText, Reason);
+	}
+	else
+	{
+		bOk = Logs->TrySendToCodex(Id, Reason);
+	}
+
+	UE_LOG(LogCNLogs, Log, TEXT("Companion: %s id=%d -> %s %s"),
+		InRoute == ECNCompanionRoute::Decrypt ? TEXT("decrypt") : TEXT("codex"), Id, bOk ? TEXT("ok") : TEXT("denied"), *Reason);
+
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetBoolField(TEXT("ok"), bOk);
+	Root->SetNumberField(TEXT("id"), Id);
+	Root->SetStringField(TEXT("reason"), Reason);
+	Root->SetNumberField(TEXT("logRev"), Logs->GetRevision());
+	Root->SetNumberField(TEXT("seq"), GetLatestEventSeq());
+
+	FString Json;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
+	FJsonSerializer::Serialize(Root, Writer);
+	return CNCompanion::MakeJson(Json);
 }
 
 // -------------------------------------------------------------------------------------------------

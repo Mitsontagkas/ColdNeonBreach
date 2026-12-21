@@ -67,6 +67,18 @@ namespace CNDialogue
 		return FMath::Clamp(1.2f + 0.33f * static_cast<float>(Words), 2.0f, 9.0f);
 	}
 
+	/** Reading time for a long custom line (a log read on the radio). */
+	static float EstimateLongDuration(const FText& Text)
+	{
+		const FString String = Text.ToString();
+		int32 Words = String.IsEmpty() ? 0 : 1;
+		for (const TCHAR Char : String)
+		{
+			if (Char == TEXT(' ')) ++Words;
+		}
+		return FMath::Clamp(1.5f + 0.36f * static_cast<float>(Words), 3.0f, 30.0f);
+	}
+
 	/** The phone splits "say" on '|', so the free-text fields must not contain one. */
 	static FString Clean(const FString& Text)
 	{
@@ -315,6 +327,24 @@ bool UCNDialogueSubsystem::PlayDialogueRow(FName RowName)
 	return true;
 }
 
+bool UCNDialogueSubsystem::PlayCustomLine(ECNSpeaker Speaker, FText SpeakerName, FText Text, float Duration, int32 Priority)
+{
+	if (Text.IsEmpty()) return false;
+	if (Speaker == ECNSpeaker::Whisper && IsWhisperBlackedOut()) return false;
+
+	// Not a table row: a temporary row (no sound, no cooldown) under the id "Custom".
+	FCNDialogueRow Row;
+	Row.Speaker = Speaker;
+	Row.SpeakerName = SpeakerName;
+	Row.Subtitle = Text;
+	Row.Priority = Priority;
+	Row.Cooldown = 0.0f;
+	Row.SubtitleDuration = Duration > 0.0f ? Duration : CNDialogue::EstimateLongDuration(Text);
+
+	StartLine(FName(TEXT("Custom")), Row);
+	return true;
+}
+
 FText UCNDialogueSubsystem::GetSpeakerDisplayName(const FCNDialogueRow& Row)
 {
 	if (!Row.SpeakerName.IsEmpty()) return Row.SpeakerName;
@@ -393,7 +423,7 @@ void UCNDialogueSubsystem::StartLine(FName RowName, const FCNDialogueRow& Row)
 		// Phone audio (step 5): the phone plays Kaelen and the PA, never Whisper (the phone player
 		// is Whisper; her voice is heard on the PC). Empty PhoneAudioFile = "<RowName>.mp3".
 		FString PhoneAudio;
-		if (Row.Speaker != ECNSpeaker::Whisper)
+		if (Row.Speaker != ECNSpeaker::Whisper && RowName != FName(TEXT("Custom"))) // PlayCustomLine has no file
 		{
 			PhoneAudio = Row.PhoneAudioFile.TrimStartAndEnd();
 			if (PhoneAudio.IsEmpty())
