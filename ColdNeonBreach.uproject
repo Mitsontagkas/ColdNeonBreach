@@ -134,6 +134,10 @@
 		{
 			"Name": "CurveExpression",
 			"Enabled": true
+		},
+		{
+			"Name": "MovieSceneAnimMixer",
+			"Enabled": true
 		}
 	]
 }
