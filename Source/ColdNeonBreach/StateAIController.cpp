@@ -70,6 +70,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 1.5f;
 			ArrestRange = 150.0f;      // GDD: Enforcers arrest, they do not kill
 			bAttackTerminates = false;
+			ApplySightMetrics(1500.0f, 70.0f);  // GDD 4.2 [TUNE]
 		}
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
@@ -79,6 +80,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 2.2f;
 			ArrestRange = 0.0f;
 			bAttackTerminates = true;  // GDD: Goliath (Unit-93) kills
+			ApplySightMetrics(1500.0f, 75.0f);  // unchanged: Goliath hunts by hearing (S6/S7 decide)
 		}
 		else
 		{
@@ -88,6 +90,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 2.0f;
 			ArrestRange = 0.0f;        // drones only shock (+BPM) and call Enforcers
 			bAttackTerminates = false;
+			ApplySightMetrics(2000.0f, 35.0f);  // GDD 4.1: searchlight cone [TUNE]
 		}
 	}
 
@@ -237,6 +240,20 @@ void AStateAIController::Tick(float DeltaTime)
 		}
 	}
 #endif
+}
+
+void AStateAIController::ApplySightMetrics(float Radius, float HalfAngleDegrees)
+{
+	if (!SightConfig || !AIPerceptionComp) return;
+
+	// Half-angles, like PeripheralVisionAngleDegrees: 70 means 140 degrees in total.
+	SightConfig->SightRadius = Radius;
+	SightConfig->LoseSightRadius = Radius + 300.0f;
+	SightConfig->PeripheralVisionAngleDegrees = HalfAngleDegrees;
+	VisionConeHalfAngleDegrees = HalfAngleDegrees;  // debug cone + phone map
+
+	// Re-registers the sense with the new values (the constructor configured the defaults).
+	AIPerceptionComp->ConfigureSense(*SightConfig);
 }
 
 bool AStateAIController::IsPawnIncapacitated() const

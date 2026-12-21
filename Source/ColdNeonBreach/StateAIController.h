@@ -143,6 +143,9 @@ public:
 	void FinishInvestigation();
 
 	bool IsTargetInVisionCone(const AActor* TargetActor) const;
+
+	/** Sight radius and cone half-angle per archetype (GDD 4.1/4.2), set in OnPossess. */
+	void ApplySightMetrics(float Radius, float HalfAngleDegrees);
 	void TriggerDroneScanner(bool bEnable);
 	void TriggerPawnCombatEvent(FName EventName);
 	bool IsPawnIncapacitated() const;
