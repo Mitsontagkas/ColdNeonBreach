@@ -7,6 +7,8 @@
 #include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISenseConfig_Hearing.h"
 #include "NavigationSystem.h"
+#include "BrainComponent.h"
+#include "BehaviorTree/BehaviorTree.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
@@ -15,6 +17,8 @@
 #include "CNMessageSubsystem.h"
 #include "CNCheckpointSubsystem.h"
 #include "CNSuspicionComponent.h"
+#include "CNPatrolComponent.h"
+#include "CNPatrolRoute.h"
 #include "ColdNeonBreach.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonAI"
@@ -98,7 +102,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 	BindToPawnHealth(InPawn);
 	SetActorTickEnabled(true);
 
-	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 }
 
 void AStateAIController::OnUnPossess()
@@ -175,6 +179,7 @@ void AStateAIController::ReleaseDangerContribution()
 
 void AStateAIController::ResetCombatState()
 {
+	StopPatrolTree();
 	StopWatchingSuspect(false);
 	ReleaseDangerContribution();
 
@@ -220,7 +225,7 @@ void AStateAIController::HandlePawnStunChanged(bool bIsStunned)
 	}
 
 	// Short delay: HealthComponent restores MOVE_Walking right after this broadcast.
-	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 0.2f, false);
+	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 0.2f, false);
 }
 
 void AStateAIController::HandlePawnDamaged(AActor* DamageCauser)
@@ -490,7 +495,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 						ReleaseDangerContribution();
 						GetWorldTimerManager().ClearTimer(CombatAttackTimerHandle);
 						StopMovement();
-						MoveToRandomWaypoint();
+						ResumePatrol();
 					}
 					return;
 				}
@@ -541,20 +546,64 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 	}
 }
 
-void AStateAIController::MoveToRandomWaypoint()
+void AStateAIController::ResumePatrol()
 {
 	// Dead: stop for good. Stunned: HandlePawnStunChanged(false) restarts the patrol.
 	// Staring at a suspect: SetSuspectAttention(false) restarts it.
-	if (IsPawnIncapacitated() || bSuspectAttention)
+	if (!GetPawn() || IsPawnIncapacitated() || bSuspectAttention || TargetPlayer != nullptr)
 	{
 		return;
 	}
 
-	APawn* ControlledPawn = GetPawn();
-	if (!ControlledPawn) return;
-
+	bIsInvestigating = false;  // the investigation move may have failed
 	ClearFocus(EAIFocusPriority::Gameplay);
 	TriggerDroneScanner(false);
+
+	if (!StartPatrolTree())
+	{
+		MoveToRandomWaypoint();
+	}
+}
+
+bool AStateAIController::StartPatrolTree()
+{
+	const UCNPatrolComponent* Patrol = GetPawn()->FindComponentByClass<UCNPatrolComponent>();
+	if (!Patrol || !Patrol->HasRoute()) return false;
+	if (bPatrolTreeActive) return true;
+
+	if (!Patrol->PatrolTree)
+	{
+		UE_LOG(LogCNAI, Warning, TEXT("%s has route %s but no Patrol Tree in its CN Patrol component, using the random patrol"),
+			*GetNameSafe(GetPawn()), *GetNameSafe(Patrol->Route.Get()));
+		return false;
+	}
+
+	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+	bPatrolTreeActive = RunBehaviorTree(Patrol->PatrolTree);
+	if (bPatrolTreeActive)
+	{
+		UE_LOG(LogCNAI, Log, TEXT("%s patrols %s (%d points)"), *GetNameSafe(GetPawn()), *GetNameSafe(Patrol->Route.Get()), Patrol->Route->GetNumPoints());
+	}
+	return bPatrolTreeActive;
+}
+
+void AStateAIController::StopPatrolTree()
+{
+	if (!bPatrolTreeActive) return;
+
+	// Cleared first: OnMoveCompleted must treat what follows as an FSM move again.
+	bPatrolTreeActive = false;
+	if (BrainComponent)
+	{
+		BrainComponent->StopLogic(TEXT("FSM state took over"));
+	}
+	ClearFocus(EAIFocusPriority::Gameplay);
+}
+
+void AStateAIController::MoveToRandomWaypoint()
+{
+	APawn* ControlledPawn = GetPawn();
+	if (!ControlledPawn) return;
 
 	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (NavSys)
@@ -576,7 +625,7 @@ void AStateAIController::MoveToRandomWaypoint()
 		}
 	}
 
-	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 }
 
 void AStateAIController::ChaseUpdate()
@@ -627,6 +676,8 @@ bool AStateAIController::TryArrestTarget()
 void AStateAIController::EngageTarget(AActor* Target, UBiometricsComponent* BioComp)
 {
 	if (!Target) return;
+
+	StopPatrolTree();
 
 	// Engaging replaces watching: the meter is no longer ours to feed.
 	StopWatchingSuspect(false);
@@ -683,7 +734,7 @@ void AStateAIController::StopWatchingSuspect(bool bResumePatrol)
 
 		if (bResumePatrol && TargetPlayer == nullptr && !IsPawnIncapacitated())
 		{
-			GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+			GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 		}
 	}
 }
@@ -697,6 +748,7 @@ void AStateAIController::SetSuspectAttention(bool bAttend)
 		AActor* Suspect = WatchedSuspicion.IsValid() ? WatchedSuspicion->GetOwner() : nullptr;
 		if (!Suspect) return;
 
+		StopPatrolTree();
 		bSuspectAttention = true;
 		bIsInvestigating = false;
 
@@ -717,7 +769,7 @@ void AStateAIController::SetSuspectAttention(bool bAttend)
 		ClearFocus(EAIFocusPriority::Gameplay);
 		TriggerPawnCombatEvent(FName("OnSuspicionCleared"));
 		UE_LOG(LogCNAI, Log, TEXT("%s lost interest, back to patrol"), *GetNameSafe(GetPawn()));
-		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 	}
 }
 
@@ -733,6 +785,7 @@ void AStateAIController::EngageFromSuspicion(AActor* Player)
 
 void AStateAIController::StartInvestigation(const FVector& Location, float AcceptanceRadius)
 {
+	StopPatrolTree();
 	bIsInvestigating = true;
 
 	// Stop first: a new MoveTo aborts the patrol leg, and OnMoveCompleted answers an aborted move with a
@@ -748,14 +801,15 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 void AStateAIController::FinishInvestigation()
 {
 	bIsInvestigating = false;
-	MoveToRandomWaypoint();
+	ResumePatrol();
 }
 
 void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result)
 {
 	Super::OnMoveCompleted(RequestID, Result);
 
-	if (IsPawnIncapacitated()) return;
+	// While the patrol tree runs, its task decides what happens after a move.
+	if (IsPawnIncapacitated() || bPatrolTreeActive) return;
 
 	if (TargetPlayer != nullptr)
 	{
@@ -774,7 +828,7 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 
 	if (!Result.IsSuccess())
 	{
-		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 1.0f, false);
+		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 		return;
 	}
 
@@ -784,7 +838,7 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 		return;
 	}
 
-	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, ScanDuration, false);
+	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, ScanDuration, false);
 }
 
 #undef LOCTEXT_NAMESPACE

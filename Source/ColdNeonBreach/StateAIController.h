@@ -102,6 +102,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bSuspectAttention = false;
 
+	/** S2: BT_Patrol is running and owns the pawn's movement. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
+	bool bPatrolTreeActive = false;
+
 	// --- S1 suspicion (Enforcers only). Called by UCNSuspicionComponent. ---
 
 	/** Suspicion hit Alert, or the player left the Watched area in view: engage like a normal sighting. */
@@ -138,7 +142,14 @@ public:
 	/** How close MoveToActor gets while chasing: ArrestRange for grabbers, else just inside AttackRange. */
 	float GetChaseAcceptanceRadius() const;
 
+	/** Every return to the patrol comes through here: the route's Behavior Tree, or the random patrol without a route. */
+	void ResumePatrol();
 	void MoveToRandomWaypoint();
+
+	/** Runs BT_Patrol if the pawn has a CN Patrol component with a route. The tree only drives the patrol. */
+	bool StartPatrolTree();
+	/** Called by every FSM state that takes over (investigate, watch, chase, stun, death), before it moves the pawn. */
+	void StopPatrolTree();
 	void ChaseUpdate();
 	/** Drops the patrol and walks to Location; OnMoveCompleted scans there and then resumes the patrol. */
 	void StartInvestigation(const FVector& Location, float AcceptanceRadius = -1.0f);
