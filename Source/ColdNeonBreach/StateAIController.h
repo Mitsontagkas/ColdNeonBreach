@@ -140,6 +140,8 @@ public:
 
 	void MoveToRandomWaypoint();
 	void ChaseUpdate();
+	/** Drops the patrol and walks to Location; OnMoveCompleted scans there and then resumes the patrol. */
+	void StartInvestigation(const FVector& Location, float AcceptanceRadius = -1.0f);
 	void FinishInvestigation();
 
 	bool IsTargetInVisionCone(const AActor* TargetActor) const;
@@ -156,6 +158,10 @@ public:
 
 	UFUNCTION()
 	void HandlePawnStunChanged(bool bIsStunned);
+
+	/** Hit and still standing: go and look where the shot came from (or raise the Alert if we saw the shooter). */
+	UFUNCTION()
+	void HandlePawnDamaged(AActor* DamageCauser);
 
 	// Adds this controller as a danger source on the target (once). Releases any previous target first.
 	void SetDangerContribution(UBiometricsComponent* TargetBio);

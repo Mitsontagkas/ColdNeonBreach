@@ -86,7 +86,10 @@ void UHealthComponent::ApplyTacticalDamage(float BaseDamage, FName HitBoneName, 
 		}
 
 		OnEntityDied.Broadcast(DamageCauser);
+		return;
 	}
+
+	OnEntityDamaged.Broadcast(DamageCauser);
 }
 
 void UHealthComponent::StartRagdoll(ACharacter* OwnerChar)

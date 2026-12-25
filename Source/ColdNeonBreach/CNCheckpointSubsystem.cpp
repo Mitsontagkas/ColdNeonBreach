@@ -16,6 +16,7 @@
 #include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
 #include "TimerManager.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonCheckpoint"
@@ -488,8 +489,10 @@ void UCNCheckpointSubsystem::DebugList(UWorld* World) const
 	if (!World) return;
 	for (TActorIterator<ACNCheckpoint> It(World); It; ++It)
 	{
+		// Every ULevel object is called "PersistentLevel"; the package name tells which sublevel it is.
+		const FString LevelName = FPackageName::GetShortName(UWorld::RemovePIEPrefix(It->GetLevel()->GetPackage()->GetName()));
 		UE_LOG(LogCNGame, Display, TEXT("  %s  order %d  at %s  (%s)"),
-			*It->CheckpointId.ToString(), It->Order, *It->GetActorLocation().ToCompactString(), *GetNameSafe(It->GetLevel()));
+			*It->CheckpointId.ToString(), It->Order, *It->GetActorLocation().ToCompactString(), *LevelName);
 	}
 }
 
