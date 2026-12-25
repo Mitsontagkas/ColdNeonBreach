@@ -31,7 +31,9 @@ public class ColdNeonBreach : ModuleRules
 			"Json",
 			"Sockets",
 			// Dialogue triggers (UCNDialogueSubsystem, DT_Dialogue)
-			"GameplayTags"
+			"GameplayTags",
+			// Phone camera feed JPEG encode (ACNCameraFeed, Whisper Ops step 6)
+			"ImageWrapper"
         });
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });
