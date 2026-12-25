@@ -9,6 +9,7 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth, bool, bWasCriticalHit, FName, HitBone);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEntityDiedSignature, AActor*, Killer);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEMPStunChangedSignature, bool, bIsStunned);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEntityDamagedSignature, AActor*, DamageCauser);
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COLDNEONBREACH_API UHealthComponent : public UActorComponent
@@ -87,6 +88,10 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
 	FOnEMPStunChangedSignature OnEMPStunChanged;
+
+	/** Took damage and survived it (a killing hit only fires OnEntityDied). */
+	UPROPERTY(BlueprintAssignable, Category = "Combat|Events")
+	FOnEntityDamagedSignature OnEntityDamaged;
 
 	UFUNCTION(BlueprintCallable, Category = "Combat|Actions")
 	void ApplyTacticalDamage(float BaseDamage, FName HitBoneName, AActor* DamageCauser);

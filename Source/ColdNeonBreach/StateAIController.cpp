@@ -133,6 +133,7 @@ void AStateAIController::BindToPawnHealth(APawn* InPawn)
 	{
 		HealthComp->OnEntityDied.AddUniqueDynamic(this, &AStateAIController::HandlePawnDied);
 		HealthComp->OnEMPStunChanged.AddUniqueDynamic(this, &AStateAIController::HandlePawnStunChanged);
+		HealthComp->OnEntityDamaged.AddUniqueDynamic(this, &AStateAIController::HandlePawnDamaged);
 		BoundHealthComp = HealthComp;
 	}
 }
@@ -143,6 +144,7 @@ void AStateAIController::UnbindFromPawnHealth()
 	{
 		HealthComp->OnEntityDied.RemoveDynamic(this, &AStateAIController::HandlePawnDied);
 		HealthComp->OnEMPStunChanged.RemoveDynamic(this, &AStateAIController::HandlePawnStunChanged);
+		HealthComp->OnEntityDamaged.RemoveDynamic(this, &AStateAIController::HandlePawnDamaged);
 	}
 	BoundHealthComp.Reset();
 }
@@ -219,6 +221,30 @@ void AStateAIController::HandlePawnStunChanged(bool bIsStunned)
 
 	// Short delay: HealthComponent restores MOVE_Walking right after this broadcast.
 	GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::MoveToRandomWaypoint, 0.2f, false);
+}
+
+void AStateAIController::HandlePawnDamaged(AActor* DamageCauser)
+{
+	// Already chasing someone: the hit changes nothing.
+	if (IsPawnIncapacitated() || !IsValid(DamageCauser) || DamageCauser == GetPawn() || TargetPlayer != nullptr) return;
+
+	// We were watching the shooter: a full meter raises the Alert and engages every Enforcer that sees them.
+	UCNSuspicionComponent* Suspicion = WatchedSuspicion.Get();
+	if (Suspicion && Suspicion->GetOwner() == DamageCauser && LineOfSightTo(DamageCauser))
+	{
+		Suspicion->AddSuspicion(100.0f);
+		EngageFromSuspicion(DamageCauser);  // no-op if the Alert already made us engage
+		return;
+	}
+
+	// Shot from out of sight, possibly beyond hearing range.
+	StopWatchingSuspect(false);
+
+	const FVector ShooterLocation = DamageCauser->GetActorLocation();
+	StartInvestigation(ShooterLocation);
+
+	UE_LOG(LogCNAI, Log, TEXT("%s was hit, investigating the shot from %s"), *GetNameSafe(GetPawn()), *ShooterLocation.ToCompactString());
+	UCNMessageSubsystem::SendHUD(this, LOCTEXT("HitInvestigate", "CAUTION: ENEMY HIT, SEARCHING FOR THE SHOOTER"), ECNMessageSeverity::Warning, 3.0f);
 }
 
 void AStateAIController::Tick(float DeltaTime)
@@ -346,12 +372,7 @@ void AStateAIController::ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& 
 	// An ally's alarm outranks quietly watching a suspect.
 	StopWatchingSuspect(false);
 
-	bIsInvestigating = true;
-	TriggerDroneScanner(false);
-	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
-	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
-
-	MoveToLocation(TargetLocation, 100.0f);
+	StartInvestigation(TargetLocation, 100.0f);
 }
 
 void AStateAIController::PerformCombatAttack()
@@ -443,12 +464,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 		// Staring at a suspect in a Watched area: a noise does not pull the Enforcer away.
 		if (TargetPlayer == nullptr && !bSuspectAttention)
 		{
-			bIsInvestigating = true;
-			TriggerDroneScanner(false);
-			GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
-			GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
-
-			MoveToLocation(Stimulus.StimulusLocation);
+			StartInvestigation(Stimulus.StimulusLocation);
 
 			UE_LOG(LogCNAI, Log, TEXT("%s heard noise at %s, investigating"), *GetNameSafe(GetPawn()), *Stimulus.StimulusLocation.ToCompactString());
 			UCNMessageSubsystem::SendHUD(this, LOCTEXT("NoiseHeard", "CAUTION: ENEMY HEARD A NOISE AND IS INVESTIGATING"), ECNMessageSeverity::Warning, 3.0f);
@@ -713,6 +729,20 @@ void AStateAIController::EngageFromSuspicion(AActor* Player)
 	{
 		EngageTarget(Player, BioComp);
 	}
+}
+
+void AStateAIController::StartInvestigation(const FVector& Location, float AcceptanceRadius)
+{
+	bIsInvestigating = true;
+
+	// Stop first: a new MoveTo aborts the patrol leg, and OnMoveCompleted answers an aborted move with a
+	// patrol timer that would pull the pawn away from the investigation a second later.
+	StopMovement();
+	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
+	TriggerDroneScanner(false);
+
+	MoveToLocation(Location, AcceptanceRadius);
 }
 
 void AStateAIController::FinishInvestigation()
