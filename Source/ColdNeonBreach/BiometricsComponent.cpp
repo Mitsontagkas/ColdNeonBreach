@@ -4,6 +4,40 @@
 #include "GameFramework/Actor.h"
 #include "Perception/AISense_Hearing.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNSuspicionComponent.h"
+#include "ColdNeonBreach.h"
+#include "DrawDebugHelpers.h"
+#include "GameFramework/Pawn.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+
+const FName UBiometricsComponent::NoiseTagPulse(TEXT("Heartbeat"));
+const FName UBiometricsComponent::NoiseTagBreathing(TEXT("HeavyBreathing"));
+
+namespace CNPulseUtil
+{
+	static TAutoConsoleVariable<int32> CVarPulseDebug(
+		TEXT("CN.Pulse.Debug"), 0,
+		TEXT("1 = draw how far the player's pulse is heard, and log every pulse noise"));
+
+#if !UE_BUILD_SHIPPING
+	static FAutoConsoleCommandWithWorldAndArgs CmdPulseSetBPM(
+		TEXT("CN.Pulse.SetBPM"),
+		TEXT("Sets the player's BPM (it keeps rising or falling from there): CN.Pulse.SetBPM 130"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const APawn* Pawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
+			UBiometricsComponent* Bio = Pawn ? Pawn->FindComponentByClass<UBiometricsComponent>() : nullptr;
+			if (!Bio || Args.Num() == 0)
+			{
+				UE_LOG(LogCNAI, Warning, TEXT("CN.Pulse.SetBPM: needs a BPM value and a player pawn with a BiometricsComponent"));
+				return;
+			}
+			// Through IncreaseBPM, so the HUD updates and MaxBPM still means a blackout.
+			Bio->IncreaseBPM(FCString::Atof(*Args[0]) - Bio->CurrentBPM);
+		}));
+#endif
+}
 
 UBiometricsComponent::UBiometricsComponent()
 {
@@ -98,7 +132,7 @@ void UBiometricsComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 				0.8f,
 				Owner,
 				1200.0f,
-				FName("HeavyBreathing")
+				NoiseTagBreathing
 			);
 		}
 	}
@@ -106,6 +140,8 @@ void UBiometricsComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	{
 		BreathingNoiseTimer = 0.0f;
 	}
+
+	UpdatePulseNoise(DeltaTime);
 
 	//  (Exhaustion Hysteresis)
 	if (CurrentBPM >= ExhaustionBPMThreshold && !bIsExhausted)
@@ -128,6 +164,50 @@ void UBiometricsComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	if (!FMath::IsNearlyEqual(PreviousBPM, CurrentBPM, 0.05f))
 	{
 		OnBPMChanged.Broadcast(CurrentBPM, bIsExhausted);
+	}
+}
+
+float UBiometricsComponent::GetPulseRadius() const
+{
+	if (bHasPassedOut || CurrentBPM <= PulseThresholdBPM) return 0.0f;
+
+	// Watched: a high BPM is suspicious to look at (S1), not a sound.
+	const UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(GetOwner());
+	if (Suspicion && Suspicion->IsWatched()) return 0.0f;
+
+	return FMath::GetMappedRangeValueClamped(
+		FVector2f(PulseThresholdBPM, PulseFullBPM), FVector2f(PulseMinRadius, PulseMaxRadius), CurrentBPM);
+}
+
+void UBiometricsComponent::UpdatePulseNoise(float DeltaTime)
+{
+	const float Radius = GetPulseRadius();
+	if (Radius <= 0.0f)
+	{
+		PulseNoiseTimer = 0.0f;
+		return;
+	}
+
+	AActor* Owner = GetOwner();
+	const bool bDebug = CNPulseUtil::CVarPulseDebug.GetValueOnGameThread() != 0;
+
+#if ENABLE_DRAW_DEBUG
+	if (bDebug)
+	{
+		DrawDebugCircle(GetWorld(), Owner->GetActorLocation(), Radius, 48, FColor::Red, false, -1.0f, 0, 4.0f,
+			FVector::ForwardVector, FVector::RightVector, false);
+	}
+#endif
+
+	PulseNoiseTimer += DeltaTime;
+	if (PulseNoiseTimer < PulseInterval) return;
+	PulseNoiseTimer = 0.0f;
+
+	UAISense_Hearing::ReportNoiseEvent(GetWorld(), Owner->GetActorLocation(), 1.0f, Owner, Radius, NoiseTagPulse);
+
+	if (bDebug)
+	{
+		UE_LOG(LogCNAI, Log, TEXT("Pulse audible at %.0f BPM, radius %.0f cm"), CurrentBPM, Radius);
 	}
 }
 

@@ -466,6 +466,15 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 
 	if (Stimulus.Type == HearingID && Stimulus.WasSuccessfullySensed())
 	{
+		// S6: the pulse is only for the Goliath, and for it the pulse replaces the heavy breathing (GDD 3.1).
+		const bool bIsGoliath = EnemyArchetype == EEnemyArchetype::HeavyGoliath;
+		if (Stimulus.Tag == UBiometricsComponent::NoiseTagPulse)
+		{
+			if (bIsGoliath) HandlePulseHeard(Stimulus.StimulusLocation);
+			return;
+		}
+		if (bIsGoliath && Stimulus.Tag == UBiometricsComponent::NoiseTagBreathing) return;
+
 		// Staring at a suspect in a Watched area: a noise does not pull the Enforcer away.
 		if (TargetPlayer == nullptr && !bSuspectAttention)
 		{
@@ -529,6 +538,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 					ReleaseDangerContribution();
 					TargetPlayer = nullptr;
 					bIsInvestigating = true;
+					InvestigateLocation = Stimulus.StimulusLocation;
 
 					ClearFocus(EAIFocusPriority::Gameplay);
 					StopMovement();
@@ -787,6 +797,7 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 {
 	StopPatrolTree();
 	bIsInvestigating = true;
+	InvestigateLocation = Location;
 
 	// Stop first: a new MoveTo aborts the patrol leg, and OnMoveCompleted answers an aborted move with a
 	// patrol timer that would pull the pawn away from the investigation a second later.
@@ -796,6 +807,31 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 	TriggerDroneScanner(false);
 
 	MoveToLocation(Location, AcceptanceRadius);
+}
+
+void AStateAIController::HandlePulseHeard(const FVector& Location)
+{
+	if (TargetPlayer != nullptr || bSuspectAttention) return;
+
+	const bool bWasInvestigating = bIsInvestigating;
+	constexpr float SameSpotRadius = 150.0f;
+	if (bWasInvestigating && FVector::DistSquared(Location, InvestigateLocation) < FMath::Square(SameSpotRadius))
+	{
+		// Same source: keep walking, or keep scanning here for as long as the pulse is audible.
+		if (GetWorldTimerManager().IsTimerActive(InvestigateTimerHandle))
+		{
+			GetWorldTimerManager().SetTimer(InvestigateTimerHandle, this, &AStateAIController::FinishInvestigation, ScanDuration, false);
+		}
+		return;
+	}
+
+	StartInvestigation(Location);
+
+	if (!bWasInvestigating)
+	{
+		UE_LOG(LogCNAI, Log, TEXT("%s hears the player's pulse at %s, investigating"), *GetNameSafe(GetPawn()), *Location.ToCompactString());
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("PulseHeard", "UNIT-93 HEARS YOUR PULSE"), ECNMessageSeverity::Warning, 3.0f);
+	}
 }
 
 void AStateAIController::FinishInvestigation()

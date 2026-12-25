@@ -70,6 +70,36 @@ public:
 
 	float BreathingNoiseTimer = 0.0f;
 
+	// --- S6: audible pulse (GDD 3.1). Alone, a high BPM is heard by the Goliath and the C5 sensors. ---
+
+	/** Below this BPM the pulse is silent. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Pulse")
+	float PulseThresholdBPM = 90.0f;
+
+	/** The pulse radius stops growing at this BPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Pulse")
+	float PulseFullBPM = 160.0f;
+
+	/** How far the pulse is heard at PulseThresholdBPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Pulse", meta = (Units = "cm"))
+	float PulseMinRadius = 300.0f;
+
+	/** How far the pulse is heard from PulseFullBPM up. The AI hearing range (2000 cm) is the hard limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Pulse", meta = (Units = "cm"))
+	float PulseMaxRadius = 1500.0f;
+
+	/** Seconds between two noise events. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Pulse", meta = (ClampMin = "0.1", Units = "s"))
+	float PulseInterval = 1.0f;
+
+	/** How far the pulse is heard right now (cm). 0 = silent: calm, passed out or inside a Watched area. */
+	UFUNCTION(BlueprintPure, Category = "Biometrics|Pulse")
+	float GetPulseRadius() const;
+
+	/** Tag of the pulse noise. Only the Goliath reacts to it; the others hear NoiseTagBreathing. */
+	static const FName NoiseTagPulse;
+	static const FName NoiseTagBreathing;
+
 	UPROPERTY(BlueprintAssignable, Category = "Biometrics|Events")
 	FOnBPMChangedSignature OnBPMChanged;
 
@@ -122,4 +152,8 @@ private:
 	TArray<TWeakObjectPtr<UObject>> DangerSources;
 
 	void RefreshDangerZone();
+
+	/** Reports the pulse as a noise every PulseInterval while it is audible. */
+	void UpdatePulseNoise(float DeltaTime);
+	float PulseNoiseTimer = 0.0f;
 };
