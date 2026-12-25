@@ -45,12 +45,17 @@ void UHealthComponent::ApplyTacticalDamage(float BaseDamage, FName HitBoneName, 
 		FinalDamage *= ArmorDamageMultiplier;
 	}
 
+	if (bInvulnerable)
+	{
+		FinalDamage = 0.0f;
+	}
+
 	CurrentHealth = FMath::Clamp(CurrentHealth - FinalDamage, 0.0f, MaxHealth);
 	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, bIsCritical, HitBoneName);
 
 	{
 		const FColor MsgColor = bIsCritical ? FColor::Red : (bIsArmored && !bIsStunned ? FColor::Silver : FColor::Orange);
-		const TCHAR* HitType = bIsCritical ? TEXT("CRITICAL WEAK-SPOT HIT") : (bIsArmored && !bIsStunned ? TEXT("ARMOR DEFLECTED") : TEXT("BODY HIT"));
+		const TCHAR* HitType = bInvulnerable ? TEXT("IMMUNE") : bIsCritical ? TEXT("CRITICAL WEAK-SPOT HIT") : (bIsArmored && !bIsStunned ? TEXT("ARMOR DEFLECTED") : TEXT("BODY HIT"));
 		const FString Msg = FString::Printf(TEXT("%s: %s [Bone: %s] -%.0f HP (%.0f/%.0f)"),
 			*GetNameSafe(GetOwner()), HitType, *HitBoneName.ToString(), FinalDamage, CurrentHealth, MaxHealth);
 		UE_LOG(LogCNCombat, Log, TEXT("%s"), *Msg);
@@ -161,6 +166,11 @@ void UHealthComponent::SettleRagdoll()
 void UHealthComponent::ApplyEMPStun(float StunDuration)
 {
 	if (bIsDead || !bCanBeStunnedByEMP) return;
+
+	if (MaxEMPStunSeconds > 0.0f)
+	{
+		StunDuration = FMath::Min(StunDuration, MaxEMPStunSeconds);
+	}
 
 	bIsStunned = true;
 	OnEMPStunChanged.Broadcast(true);

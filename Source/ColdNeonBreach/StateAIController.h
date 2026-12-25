@@ -13,6 +13,7 @@ class UAISenseConfig_Hearing;
 class UBiometricsComponent;
 class UHealthComponent;
 class UCNSuspicionComponent;
+class UBehaviorTree;
 
 UENUM(BlueprintType)
 enum class EEnemyArchetype : uint8
@@ -106,6 +107,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bPatrolTreeActive = false;
 
+	/** S7: the pawn's full tree (BT_Goliath) is running and the FSM only feeds its Blackboard. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
+	bool bBrainTreeActive = false;
+
 	// --- S1 suspicion (Enforcers only). Called by UCNSuspicionComponent. ---
 
 	/** Suspicion hit Alert, or the player left the Watched area in view: engage like a normal sighting. */
@@ -158,6 +163,28 @@ public:
 	/** S6: Goliath heard the player's pulse. Follows it without restarting the walk at every beat. */
 	void HandlePulseHeard(const FVector& Location);
 	FVector InvestigateLocation = FVector::ZeroVector;
+
+	// --- S7: pawns with a Brain Tree in their CN Patrol component (Goliath). Blackboard keys: TargetActor
+	// (Object, base class Actor) and SearchLocation (Vector). ---
+
+	UBehaviorTree* GetBrainTree() const;
+	bool StartBrainTree();
+	/** Stun, death and unpossess. Clears the Blackboard, so the tree starts clean after a stun. */
+	void StopBrainTree();
+
+	/** The senses service has the player: first call = chase starts, later calls refresh the last known position. */
+	void UpdateBrainTarget(AActor* Player, UBiometricsComponent* Bio);
+	/** The senses service lost the player: search the last known position. No-op without a target. */
+	void LoseBrainTarget();
+	/** The search task ran out of time. */
+	void FinishBrainSearch();
+
+	/** Within Range horizontally and on the same floor (a player on a catwalk is out of reach). */
+	bool IsWithinGrabReach(const AActor& Target, float Range) const;
+
+	/** World time of the last noise, pulse or alert. The search task goes back to the source when it changes. */
+	double LastHeardTime = 0.0;
+	FVector LastTargetLocation = FVector::ZeroVector;
 
 	bool IsTargetInVisionCone(const AActor* TargetActor) const;
 

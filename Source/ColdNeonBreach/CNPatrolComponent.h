@@ -34,6 +34,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Patrol")
 	TObjectPtr<UBehaviorTree> PatrolTree;
 
+	/** Full Behavior Tree (BT_Goliath): runs all the time in place of the controller's FSM, patrol included.
+	 *  Leave it empty for enemies that only patrol with a tree. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Patrol")
+	TObjectPtr<UBehaviorTree> BrainTree;
+
 	UFUNCTION(BlueprintPure, Category = "Patrol")
 	bool HasRoute() const;
 
