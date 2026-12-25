@@ -21,6 +21,8 @@ public class ColdNeonBreach : ModuleRules
 			"Slate",
             "AIModule",
 			"NavigationSystem",
+			// Behavior Tree nodes (UBTTask_CNFollowPatrolRoute)
+			"GameplayTasks",
             "UMG",
 			"Slate",
 			"SlateCore",
