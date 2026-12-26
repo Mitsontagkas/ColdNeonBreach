@@ -130,6 +130,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Feed")
 	FString CameraName;
 
+	/** Solo mode (Whisper Ops step 7): the AI Whisper may loop this camera. Off for CAM-C4 (Core climax). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Feed")
+	bool bAllowAILoop = true;
+
 	// --- Look ---
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Look")

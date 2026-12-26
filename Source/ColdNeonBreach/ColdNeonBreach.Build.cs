@@ -38,6 +38,10 @@ public class ColdNeonBreach : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });
 
+		// Gameplay Debugger category "Whisper" (Whisper Ops step 7). Adds the GameplayDebugger module only
+		// where the target uses it (not Shipping); code is guarded with WITH_GAMEPLAY_DEBUGGER.
+		SetupGameplayDebuggerSupport(Target);
+
 		PublicIncludePaths.AddRange(new string[] {
 			"ColdNeonBreach"
 		});
