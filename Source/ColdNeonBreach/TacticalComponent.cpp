@@ -3,6 +3,7 @@
 
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
+#include "CNExtractionPoint.h"
 #include "HackableInterface.h"
 #include "EMPDecoy.h"
 #include "Perception/AISense_Hearing.h"
@@ -140,6 +141,13 @@ void UTacticalComponent::TryInteract()
 {
 	if (BiometricsComp && BiometricsComp->bHasPassedOut) return;
 
+	// Normally releasing the key already stopped it. A second press also does, if StopInteract is not wired.
+	if (ActiveExtraction.IsValid())
+	{
+		StopInteract();
+		return;
+	}
+
 	if (ActiveHidingSpot && ActiveHidingSpot->Implements<UHackableInterface>())
 	{
 		IHackableInterface::Execute_Interact(ActiveHidingSpot, GetOwner());
@@ -158,6 +166,19 @@ void UTacticalComponent::TryInteract()
 	{
 		IHackableInterface::Execute_Interact(FocusedActor, GetOwner());
 	}
+}
+
+void UTacticalComponent::StopInteract()
+{
+	if (ACNExtractionPoint* Extraction = ActiveExtraction.Get())
+	{
+		Extraction->StopExtraction();
+	}
+}
+
+void UTacticalComponent::SetActiveExtraction(ACNExtractionPoint* NewExtraction)
+{
+	ActiveExtraction = NewExtraction;
 }
 
 void UTacticalComponent::StartTerminalHack(ATerminal* TargetTerminal)

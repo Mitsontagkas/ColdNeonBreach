@@ -101,6 +101,13 @@ protected:
 	void BP_OnHackMinigameUpdated(bool bIsActive, const FText& ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex);
 
 	/**
+	 * C7 extraction: every frame while the player holds it, once with bIsActive = false when it stops, and once
+	 * right after binding. Progress is 0-1.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Extraction Updated"))
+	void BP_OnExtractionUpdated(bool bIsActive, float Progress);
+
+	/**
 	 * Legacy: player passed out (BPM too high). Since S0 a blackout also fires On Fail State (Cause = Blackout).
 	 * Move the blackout panel to On Fail State and leave this event empty, or the panel shows twice.
 	 */
@@ -177,6 +184,9 @@ private:
 
 	UFUNCTION()
 	void HandleHackMinigameUpdated(bool bIsActive, FText ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex);
+
+	UFUNCTION()
+	void HandleExtractionUpdated(bool bIsActive, float Progress);
 
 	UFUNCTION()
 	void HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration);

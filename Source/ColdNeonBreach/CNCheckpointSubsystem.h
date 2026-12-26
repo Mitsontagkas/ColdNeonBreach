@@ -84,6 +84,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Checkpoint")
 	int32 GetCurrentCheckpointOrder() const { return CurrentOrder; }
 
+	// --- C7 extraction ---
+
+	/** 0-1. Survives the reload after a fail, resets with the checkpoint. ACNExtractionPoint decides how much is kept. */
+	float GetExtractionProgress() const { return ExtractionProgress; }
+	void SetExtractionProgress(float NewProgress) { ExtractionProgress = NewProgress; }
+
 	// --- Fail states ---
 
 	/**
@@ -145,6 +151,7 @@ private:
 	FTransform CurrentTransform = FTransform::Identity;
 	TArray<FString> CurrentLevels;
 	FCNCheckpointSnapshot CurrentSnapshot;
+	float ExtractionProgress = 0.0f;
 
 	ECNFailState ActiveFail = ECNFailState::None;
 	TMap<FString, int32> FailCounts;
