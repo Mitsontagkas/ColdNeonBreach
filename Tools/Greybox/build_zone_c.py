@@ -11,8 +11,22 @@
 # Local axes: X = east, Y = south, Z = 0 at the C3/C4 floor, origin at the north-west corner of C3. All in cm.
 # Dimensions come from the Zone C blueprint, sections 3 and 4.
 
+import importlib
 import math
+import os
 import sys
+
+try:
+    HERE = os.path.dirname(os.path.abspath(__file__))
+except NameError:  # pasted into the Python console instead of run as a file
+    import unreal
+    HERE = os.path.join(os.path.realpath(unreal.Paths.project_dir()), "Tools", "Greybox")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import greybox_common
+
+importlib.reload(greybox_common)  # the Editor keeps modules loaded between runs
+from greybox_common import WALL, Piece, Shells, Zone, box, rail, ramp
 
 # --- SETTINGS -------------------------------------------------------------------------------------------------
 
@@ -21,21 +35,7 @@ TARGET_LEVEL = "L_S4_ZoneC"
 # World position of the local origin. Z = -2700 puts the top of the C0 drop on the Zone B floor (-800).
 ORIGIN = (0.0, 0.0, -2700.0)
 
-WALL = 20.0          # wall, floor and ceiling thickness (Lumen wants at least 10)
 DUCT = 150.0         # duct width and height. Blueprint: 90, once crawl exists
-SHOW_MARKERS = True  # TextRender labels where Blueprints, logs and cameras go
-ADD_LIGHTS = True    # one temporary light per room, so the closed rooms are readable in PIE
-
-CUBE = "/Engine/BasicShapes/Cube"
-CYLINDER = "/Engine/BasicShapes/Cylinder"
-MATERIAL_DIR = "/Game/LevelPrototyping/Materials/"
-MATERIALS = {
-    "floor": "MI_PrototypeGrid_Gray",
-    "wall": "MI_PrototypeGrid_Gray_02",
-    "ceiling": "MI_PrototypeGrid_Gray_02",
-    "prop": "MI_PrototypeGrid_TopDark",
-    "accent": "MI_DefaultColorway",
-}
 
 # Build order. A wall shared by two rooms belongs to the first area listed here.
 AREAS = ["C4", "C3", "C2", "C1", "C0", "CP2", "C5", "C6", "C7"]
@@ -91,87 +91,23 @@ OPENINGS = [
 # --- GEOMETRY (no Unreal calls, so it can be checked outside the Editor) ----------------------------------------
 
 
-class Piece:
-    """One mesh: centre, size and rotation (pitch, yaw) in local cm."""
-
-    def __init__(self, area, name, center, size, pitch=0.0, yaw=0.0, kind="prop", mesh="cube"):
-        self.area = area
-        self.name = name
-        self.center = center
-        self.size = size
-        self.pitch = pitch
-        self.yaw = yaw
-        self.kind = kind
-        self.mesh = mesh
-
-
-def box(area, name, x0, x1, y0, y1, z0, z1, kind="prop"):
-    return Piece(area, name, ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0),
-                 (x1 - x0, y1 - y0, z1 - z0), kind=kind)
-
-
-def subtract(solid, hole):
-    """Splits an axis-aligned box (x0, x1, y0, y1, z0, z1) into the parts outside the hole."""
-    s = list(solid)
-    if any(hole[a] >= s[a + 1] or hole[a + 1] <= s[a] for a in (0, 2, 4)):
-        return [tuple(s)]
-    parts = []
-    for a in (0, 2, 4):
-        if hole[a] > s[a]:
-            low = list(s)
-            low[a + 1] = hole[a]
-            parts.append(tuple(low))
-            s[a] = hole[a]
-        if hole[a + 1] < s[a + 1]:
-            high = list(s)
-            high[a] = hole[a + 1]
-            parts.append(tuple(high))
-            s[a + 1] = hole[a + 1]
-    return parts
-
-
-def subtract_all(solids, holes):
-    for hole in holes:
-        solids = [part for solid in solids for part in subtract(solid, hole)]
-    return solids
-
-
 def room_shells():
     """Floor, ceiling and walls of every room, minus the rooms, the openings and what is already built."""
-    holes = [r[2:] for r in ROOMS] + [o[1:] for o in OPENINGS]
-    built = []
-    pieces = []
-
-    def add_shell(area, name, sides):
-        for side, kind, solid in sides:
-            parts = subtract_all([solid], holes + built)
-            for i, part in enumerate(parts):
-                label = "%s_%s" % (name, side) if len(parts) == 1 else "%s_%s_%d" % (name, side, i + 1)
-                pieces.append(box(area, label, *part, kind=kind))
-            built.extend(parts)
-
-    for area, name, x0, x1, y0, y1, z0, z1 in sorted(ROOMS, key=lambda r: AREAS.index(r[0])):
-        t = WALL
-        add_shell(area, name, [
-            ("Floor", "floor", (x0 - t, x1 + t, y0 - t, y1 + t, z0 - t, z0)),
-            ("Ceiling", "ceiling", (x0 - t, x1 + t, y0 - t, y1 + t, z1, z1 + t)),
-            ("WallN", "wall", (x0 - t, x1 + t, y0 - t, y0, z0, z1)),
-            ("WallS", "wall", (x0 - t, x1 + t, y1, y1 + t, z0, z1)),
-            ("WallW", "wall", (x0 - t, x0, y0, y1, z0, z1)),
-            ("WallE", "wall", (x1, x1 + t, y0, y1, z0, z1)),
-        ])
+    shells = Shells(AREAS, ROOMS, OPENINGS)
+    shells.add_rooms()
 
     # C7 Core: floor and ceiling plates, and a ring of flat wall segments. The north segment (door) and the west
     # one (escape vent) are axis aligned, so they go through the same cuts as the rooms.
     r, t, z0, z1 = CORE_R, WALL, -300.0, 1200.0
     x0, x1, y0, y1 = CORE_X - r - t, CORE_X + r + t, CORE_Y - r, CORE_Y + r + t
     half = (r + t) * math.tan(math.pi / CORE_SIDES)
-    add_shell("C7", "Core", [
+    for side, kind, solid in (
         ("Floor", "floor", (x0, x1, y0, y1, z0 - t, z0)),
         ("Ceiling", "ceiling", (x0, x1, y0, y1, z1, z1 + t)),
         ("WallN", "wall", (CORE_X - half, CORE_X + half, CORE_Y - r - t, CORE_Y - r, z0, z1)),
         ("WallW_Vent", "wall", (x0, x0 + t, CORE_Y - half, CORE_Y + half, z0, z1)),
-    ])
+    ):
+        shells.add("C7", "Core_" + side, kind, solid)
     for i in range(CORE_SIDES):
         angle = 360.0 / CORE_SIDES * i          # 0 = east, 90 = south
         if angle in (180.0, 270.0):
@@ -179,28 +115,9 @@ def room_shells():
         a = math.radians(angle)
         center = (CORE_X + math.cos(a) * (r + t / 2), CORE_Y + math.sin(a) * (r + t / 2), (z0 + z1) / 2)
         weak = angle == 0.0
-        pieces.append(Piece("C7", "Core_WallE_Weak" if weak else "Core_Wall_%03d" % angle, center,
-                            (t, 2 * half, z1 - z0), yaw=angle, kind="accent" if weak else "wall"))
-    return pieces
-
-
-def ramp(area, name, low, high, width):
-    """Walkable slab whose top surface goes from low to high (points on its centre line). Runs along X or Y."""
-    dx, dy, dz = (high[i] - low[i] for i in range(3))
-    run = math.hypot(dx, dy)
-    pitch, yaw = math.atan2(dz, run), math.atan2(dy, dx)
-    down = WALL / 2.0
-    center = ((low[0] + high[0]) / 2 + math.sin(pitch) * math.cos(yaw) * down,
-              (low[1] + high[1]) / 2 + math.sin(pitch) * math.sin(yaw) * down,
-              (low[2] + high[2]) / 2 - math.cos(pitch) * down)
-    return Piece(area, name, center, (math.hypot(run, dz), width, WALL),
-                 pitch=math.degrees(pitch), yaw=math.degrees(yaw), kind="floor")
-
-
-def rail(area, name, x0, x1, y, floor_z):
-    """Two bars, 50 and 100 cm high: blocks the player, not the view."""
-    return [box(area, "%s_Rail%d" % (name, h), x0, x1, y - 2.5, y + 2.5, floor_z + h - 5, floor_z + h)
-            for h in (50, 100)]
+        shells.pieces.append(Piece("C7", "Core_WallE_Weak" if weak else "Core_Wall_%03d" % angle, center,
+                                   (t, 2 * half, z1 - z0), yaw=angle, kind="accent" if weak else "wall"))
+    return shells.pieces
 
 
 def props():
@@ -307,7 +224,6 @@ MARKERS = [
     ("C7", "Weak wall W", CORE_X + 960, CORE_Y, -300, "N"),
     ("C7", "Escape vent V", CORE_X - 960, CORE_Y, -300, "N"),
 ]
-FACING_YAW = {"W": 180.0, "N": -90.0, "E": 0.0}
 
 # Temporary lights: (area, x, y, z, radius, candelas, (r, g, b)). Colours follow section 5 of the blueprint.
 LIGHTS = [
@@ -330,118 +246,7 @@ LIGHTS = [
     ("C7", 8185, 5345, 700, 2500, 60, (0.35, 0.30, 1.0)),
 ]
 
-# --- UNREAL ---------------------------------------------------------------------------------------------------
-
-TAG = "CN_Greybox"
-
-
-def build(areas, clear_only=False):
-    import unreal
-
-    levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-    actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-
-    if levels.is_in_play_in_editor():
-        raise RuntimeError("Stop PIE first.")
-
-    def level_name(level):
-        return level.get_outer().get_name()
-
-    previous = level_name(levels.get_current_level())
-    if previous != TARGET_LEVEL:
-        levels.set_current_level_by_name(TARGET_LEVEL)
-    if level_name(levels.get_current_level()) != TARGET_LEVEL:
-        raise RuntimeError("%s is not open. Open L_Sector4 and check that %s is loaded and unlocked in the Levels "
-                           "panel." % (TARGET_LEVEL, TARGET_LEVEL))
-
-    meshes = {"cube": unreal.load_asset(CUBE), "cylinder": unreal.load_asset(CYLINDER)}
-    if not all(meshes.values()):
-        raise RuntimeError("Engine basic shapes did not load.")
-    materials = {}
-    for kind, asset in MATERIALS.items():
-        materials[kind] = unreal.load_asset(MATERIAL_DIR + asset)
-        if not materials[kind]:
-            unreal.log_warning("Greybox: material %s not found, using the mesh default." % asset)
-
-    def world(p):
-        return unreal.Vector(ORIGIN[0] + p[0], ORIGIN[1] + p[1], ORIGIN[2] + p[2])
-
-    def spawn(actor_class, area, folder, label, position, pitch=0.0, yaw=0.0):
-        rotation = unreal.Rotator(roll=0.0, pitch=pitch, yaw=yaw)
-        actor = actors.spawn_actor_from_class(actor_class, world(position), rotation)
-        if not actor:
-            raise RuntimeError("Could not spawn %s." % label)
-        # Set again: placing an actor in the Editor can snap it to the grid.
-        actor.set_actor_location_and_rotation(world(position), rotation, False, True)
-        actor.tags = [TAG, "%s_%s" % (TAG, area)]
-        actor.set_actor_label("%s_%s" % (area, label))
-        actor.set_folder_path("Greybox/%s/%s" % (area, folder))
-        return actor
-
-    def remove_old():
-        area_tags = {"%s_%s" % (TAG, a) for a in areas}
-        old = []
-        for actor in actors.get_all_level_actors():
-            tags = {str(t) for t in actor.tags}
-            if TAG in tags and tags & area_tags and level_name(actor.get_level()) == TARGET_LEVEL:
-                old.append(actor)
-        if old:
-            actors.destroy_actors(old)
-        return len(old)
-
-    folders = {"floor": "Floors", "wall": "Walls", "ceiling": "Ceilings", "prop": "Props", "accent": "Props"}
-    pieces = [] if clear_only else [p for p in all_pieces() if p.area in areas]
-    markers = [m for m in MARKERS if m[0] in areas] if SHOW_MARKERS and not clear_only else []
-    lights = [l for l in LIGHTS if l[0] in areas] if ADD_LIGHTS and not clear_only else []
-
-    try:
-        with unreal.ScopedEditorTransaction("Zone C greybox"):
-            removed = remove_old()
-            with unreal.ScopedSlowTask(len(pieces) + len(markers) + len(lights), "Zone C greybox") as task:
-                task.make_dialog(False)
-                for p in pieces:
-                    task.enter_progress_frame(1, p.name)
-                    actor = spawn(unreal.StaticMeshActor, p.area, folders[p.kind], p.name, p.center, p.pitch, p.yaw)
-                    actor.set_actor_scale3d(unreal.Vector(*(s / 100.0 for s in p.size)))
-                    component = actor.static_mesh_component
-                    component.set_static_mesh(meshes[p.mesh])
-                    if materials[p.kind]:
-                        component.set_material(0, materials[p.kind])
-                for area, text, x, y, z, facing in markers:
-                    task.enter_progress_frame(1, text)
-                    actor = spawn(unreal.TextRenderActor, area, "Markers", "Marker " + text, (x, y, z + 60.0),
-                                  yaw=FACING_YAW[facing])
-                    component = actor.text_render
-                    component.set_text(text)
-                    component.set_world_size(24.0)
-                    component.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER)
-                    component.set_text_render_color(unreal.Color(r=255, g=200, b=0, a=255))
-                for i, (area, x, y, z, radius, candelas, rgb) in enumerate(lights):
-                    task.enter_progress_frame(1, "Lights")
-                    actor = spawn(unreal.PointLight, area, "Lights", "TempLight_%d" % (i + 1), (x, y, z))
-                    component = actor.get_component_by_class(unreal.PointLightComponent)
-                    component.set_mobility(unreal.ComponentMobility.MOVABLE)
-                    component.set_intensity_units(unreal.LightUnits.CANDELAS)
-                    component.set_intensity(float(candelas))
-                    component.set_attenuation_radius(float(radius))
-                    component.set_light_color(unreal.LinearColor(rgb[0], rgb[1], rgb[2], 1.0))
-            actors.set_selected_level_actors([])
-    finally:
-        if previous != TARGET_LEVEL:
-            levels.set_current_level_by_name(previous)
-
-    unreal.log("Greybox %s: removed %d, built %d meshes, %d markers, %d lights in %s. Save the level to keep it."
-               % (", ".join(areas), removed, len(pieces), len(markers), len(lights), TARGET_LEVEL))
-
-
-def main(args):
-    clear_only = "--clear" in args
-    areas = [a.upper() for a in args if a != "--clear"] or list(AREAS)
-    unknown = [a for a in areas if a not in AREAS]
-    if unknown:
-        raise ValueError("Unknown area %s. Use: %s" % (", ".join(unknown), " ".join(AREAS)))
-    build(areas, clear_only)
-
+ZONE = Zone("Zone C", TARGET_LEVEL, ORIGIN, AREAS, all_pieces, MARKERS, LIGHTS)
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    greybox_common.main(ZONE, sys.argv[1:])
