@@ -25,3 +25,5 @@ Content/Fab/
 # Local Unreal Engine user folders
 Content/Developers/
 Content/Collections/
+# Python bytecode (Tools/)
+__pycache__/
