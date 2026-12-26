@@ -81,7 +81,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 1.5f;
 			ArrestRange = 150.0f;      // GDD: Enforcers arrest, they do not kill
 			bAttackTerminates = false;
-			ApplySightMetrics(1500.0f, 70.0f);  // GDD 4.2 [TUNE]
+			ApplySightMetrics(1500.0f, 50.0f);  // 100 degrees in total, between GDD 4.2 (70) and the old 140 [TUNE]
 		}
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
@@ -113,7 +113,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 2.0f;
 			ArrestRange = 0.0f;        // drones only shock (+BPM) and call Enforcers
 			bAttackTerminates = false;
-			ApplySightMetrics(2000.0f, 35.0f);  // GDD 4.1: searchlight cone [TUNE]
+			ApplySightMetrics(2000.0f, 25.0f);  // searchlight cone, 50 degrees in total (GDD 4.1: 35) [TUNE]
 		}
 	}
 
@@ -297,7 +297,7 @@ void AStateAIController::ApplySightMetrics(float Radius, float HalfAngleDegrees)
 {
 	if (!SightConfig || !AIPerceptionComp) return;
 
-	// Half-angles, like PeripheralVisionAngleDegrees: 70 means 140 degrees in total.
+	// Half-angles, like PeripheralVisionAngleDegrees: 50 means 100 degrees in total.
 	SightConfig->SightRadius = Radius;
 	SightConfig->LoseSightRadius = Radius + 300.0f;
 	SightConfig->PeripheralVisionAngleDegrees = HalfAngleDegrees;

@@ -2,6 +2,7 @@
 
 #include "CNDialogueSubsystem.h"
 #include "BiometricsComponent.h"
+#include "CNCheckpointSubsystem.h"
 #include "CNCompanionSubsystem.h"
 #include "CNWhisperOpsComponent.h"
 #include "ColdNeonBreach.h"
@@ -167,7 +168,10 @@ void UCNDialogueSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		CompanionEventHandle = Subsystem->OnEventPushed.AddUObject(this, &UCNDialogueSubsystem::HandleCompanionEvent);
 	}
 
-	LevelStartTimeLeft = LevelStartDelay;
+	// A retry reloads the map: the level start line plays only on a fresh start. This runs before any
+	// checkpoint of the new world can activate, and a checkpoint of another map is already cleared.
+	const UCNCheckpointSubsystem* Checkpoints = UCNCheckpointSubsystem::Get(&InWorld);
+	LevelStartTimeLeft = (Checkpoints && Checkpoints->HasCheckpoint()) ? -1.0f : LevelStartDelay;
 	LastLineEndedAt = GetNow();
 	bHighBPMArmed = true;
 }
