@@ -172,9 +172,9 @@ public:
 	/** Stun, death and unpossess. Clears the Blackboard, so the tree starts clean after a stun. */
 	void StopBrainTree();
 
-	/** The senses service has the player: first call = chase starts, later calls refresh the last known position. */
+	/** The senses service has the player: first call = chase starts, later calls refresh LastTargetTime. */
 	void UpdateBrainTarget(AActor* Player, UBiometricsComponent* Bio);
-	/** The senses service lost the player: search the last known position. No-op without a target. */
+	/** The senses service gave the player up: search where they are now. No-op without a target. */
 	void LoseBrainTarget();
 	/** The search task ran out of time. */
 	void FinishBrainSearch();
@@ -184,7 +184,8 @@ public:
 
 	/** World time of the last noise, pulse or alert. The search task goes back to the source when it changes. */
 	double LastHeardTime = 0.0;
-	FVector LastTargetLocation = FVector::ZeroVector;
+	/** World time the senses service last saw or heard the player it is chasing. */
+	double LastTargetTime = 0.0;
 
 	bool IsTargetInVisionCone(const AActor* TargetActor) const;
 

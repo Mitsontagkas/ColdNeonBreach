@@ -654,7 +654,7 @@ void AStateAIController::UpdateBrainTarget(AActor* Player, UBiometricsComponent*
 {
 	if (!bBrainTreeActive || !Player) return;
 
-	LastTargetLocation = Player->GetActorLocation();
+	LastTargetTime = GetWorld()->GetTimeSeconds();
 	if (TargetPlayer == Player) return;
 
 	TargetPlayer = Player;
@@ -662,7 +662,7 @@ void AStateAIController::UpdateBrainTarget(AActor* Player, UBiometricsComponent*
 	SetDangerContribution(Bio);
 	TriggerDroneScanner(false);
 	SetFocus(Player);
-	BroadcastAlertToAllies(Player, LastTargetLocation);
+	BroadcastAlertToAllies(Player, Player->GetActorLocation());
 
 	if (UBlackboardComponent* Board = GetBlackboardComponent())
 	{
@@ -680,13 +680,14 @@ void AStateAIController::LoseBrainTarget()
 
 	const UBiometricsComponent* Bio = IsValid(TargetPlayer) ? TargetPlayer->FindComponentByClass<UBiometricsComponent>() : nullptr;
 	const bool bRunEnded = Bio && Bio->bHasPassedOut;
+	const FVector LastKnownLocation = TargetPlayer->GetActorLocation();
 
 	TargetPlayer = nullptr;
 	ReleaseDangerContribution();
 	ClearFocus(EAIFocusPriority::Gameplay);
 
 	// SearchLocation before TargetActor, so the tree goes from the chase straight to the search.
-	StartInvestigation(LastTargetLocation);
+	StartInvestigation(LastKnownLocation);
 	if (UBlackboardComponent* Board = GetBlackboardComponent())
 	{
 		Board->ClearValue(CNBrainKeys::TargetActor);
