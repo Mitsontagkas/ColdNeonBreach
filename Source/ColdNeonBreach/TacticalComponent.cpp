@@ -254,9 +254,10 @@ void UTacticalComponent::CompleteActiveHack()
 {
 	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
 
-	ATerminal* CompletedTerminal = ActiveTerminal;
+	// Terminal first: StopHacking broadcasts the end of the hack, and the listeners read bIsHacked
+	// to tell a breach from an abort (Whisper's line, the phone's result).
+	ActiveTerminal->CompleteTerminalHack();
 	StopHacking();
-	CompletedTerminal->CompleteTerminalHack();
 }
 
 void UTacticalComponent::ApplyHackError(const FText& HUDMessage, FName NoiseTag)
