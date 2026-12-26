@@ -155,6 +155,10 @@ public:
 	void StartInvestigation(const FVector& Location, float AcceptanceRadius = -1.0f);
 	void FinishInvestigation();
 
+	/** S6: Goliath heard the player's pulse. Follows it without restarting the walk at every beat. */
+	void HandlePulseHeard(const FVector& Location);
+	FVector InvestigateLocation = FVector::ZeroVector;
+
 	bool IsTargetInVisionCone(const AActor* TargetActor) const;
 
 	/** Sight radius and cone half-angle per archetype (GDD 4.1/4.2), set in OnPossess. */
