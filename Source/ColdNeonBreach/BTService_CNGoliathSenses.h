@@ -23,6 +23,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Goliath", meta = (ClampMin = "0.0", Units = "cm"))
 	float HeardCloseRange = 200.0f;
 
+	/** Keeps chasing this long after it last saw or heard the player, so a pillar or a turn does not end the
+	 *  chase. Hiding or passing out ends it at once. */
+	UPROPERTY(EditAnywhere, Category = "Goliath", meta = (ClampMin = "0.0", Units = "s"))
+	float LoseTargetSeconds = 2.0f;
+
 	UPROPERTY(EditAnywhere, Category = "Goliath|Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float PatrolSpeed = 200.0f;
 

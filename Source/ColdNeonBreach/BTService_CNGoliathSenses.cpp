@@ -4,6 +4,7 @@
 #include "BiometricsComponent.h"
 #include "StateAIController.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -54,7 +55,11 @@ void UBTService_CNGoliathSenses::TickNode(UBehaviorTreeComponent& OwnerComp, uin
 	}
 	else
 	{
-		Controller->LoseBrainTarget();
+		const bool bGoneAtOnce = !Bio || Bio->bHasPassedOut || Bio->bIsHiding;
+		if (bGoneAtOnce || Pawn->GetWorld()->GetTimeSeconds() - Controller->LastTargetTime >= LoseTargetSeconds)
+		{
+			Controller->LoseBrainTarget();
+		}
 	}
 
 	const ACharacter* Character = Cast<ACharacter>(Pawn);
