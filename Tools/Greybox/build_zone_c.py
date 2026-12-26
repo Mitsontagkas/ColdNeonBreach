@@ -234,10 +234,11 @@ def props():
     out += rail("C4", "Catwalk_E", x + 2400, x + 3280, y + 117.5, 350)
     for i, (cx, cy) in enumerate(((600, 300), (2100, 300), (3100, 300), (1100, 800), (2600, 800))):
         out.append(box("C4", "Coolant_%d" % (i + 1), x + cx, x + cx + 200, y + cy, y + cy + 100, 0, 2, "accent"))
-    # Booth: open to the south, window to the west (the Enforcer looks down the aisle).
+    # Booth: open to the south, window to the west (the Enforcer looks down the aisle). The west wall stops 200 cm
+    # before the corridor wall: with 100 the NavMesh was cut and the Enforcer could not leave the booth.
     out.append(box("C4", "Booth_WallN", x + 3500, x + 4000, y + 900, y + 910, 0, 250))
-    out.append(box("C4", "Booth_WallW_Low", x + 3500, x + 3510, y + 910, y + 1300, 0, 100))
-    out.append(box("C4", "Booth_WallW_High", x + 3500, x + 3510, y + 910, y + 1300, 210, 250))
+    out.append(box("C4", "Booth_WallW_Low", x + 3500, x + 3510, y + 910, y + 1200, 0, 100))
+    out.append(box("C4", "Booth_WallW_High", x + 3500, x + 3510, y + 910, y + 1200, 210, 250))
     out.append(box("C4", "Booth_Roof", x + 3500, x + 4000, y + 900, y + 1300, 250, 260))
 
     # The bulkhead opening is 4 m high and the airlock 3 m, so this closes the gap above the airlock ceiling.
