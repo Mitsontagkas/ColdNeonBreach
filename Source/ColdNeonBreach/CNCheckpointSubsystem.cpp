@@ -238,6 +238,7 @@ void UCNCheckpointSubsystem::ClearCheckpoint()
 	CurrentTransform = FTransform::Identity;
 	CurrentLevels.Reset();
 	CurrentSnapshot = FCNCheckpointSnapshot();
+	ExtractionProgress = 0.0f;
 	FailCounts.Reset();
 }
 

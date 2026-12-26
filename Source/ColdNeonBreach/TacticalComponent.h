@@ -8,6 +8,7 @@
 #include "TacticalComponent.generated.h"
 
 class UBiometricsComponent;
+class ACNExtractionPoint;
 class AEMPDecoy;
 class UCameraShakeBase;
 class APlayerController;
@@ -18,6 +19,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEMPCountChangedSignature, int32, 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnHackMinigameUpdatedSignature, bool, bIsActive, FText, ProtocolTitle, const TArray<int32>&, TargetSequence, int32, CurrentStepIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAmmoChangedSignature, int32, CurrentAmmo, int32, MaxAmmo);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChangedSignature, bool, bIsAiming);
+// C7 extraction: sent every frame while the player holds it, and once with bIsActive = false when it stops.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnExtractionUpdatedSignature, bool, bIsActive, float, Progress);
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COLDNEONBREACH_API UTacticalComponent : public UActorComponent
@@ -85,8 +88,18 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Tactical|Events")
 	FOnHackMinigameUpdatedSignature OnHackMinigameUpdated;
 
+	UPROPERTY(BlueprintAssignable, Category = "Tactical|Events")
+	FOnExtractionUpdatedSignature OnExtractionUpdated;
+
 	UFUNCTION(BlueprintCallable, Category = "Tactical|Actions")
 	void TryInteract();
+
+	/** The player let go of Interact (IA_CN_Interact, Completed). Ends an interaction that needs holding, like the C7 extraction. */
+	UFUNCTION(BlueprintCallable, Category = "Tactical|Actions")
+	void StopInteract();
+
+	/** Set by the extraction point while the player holds it, null when it stops. */
+	void SetActiveExtraction(ACNExtractionPoint* NewExtraction);
 
 	void StartTerminalHack(ATerminal* TargetTerminal);
 
@@ -194,6 +207,9 @@ public:
 	void TriggerHitShake(float Intensity = 1.0f);
 
 private:
+	/** The extraction the player is holding right now. */
+	TWeakObjectPtr<ACNExtractionPoint> ActiveExtraction;
+
 	/** Running instance of StressCameraShakeClass (null while BPM is below StressShakeStartBPM). */
 	TWeakObjectPtr<UCameraShakeBase> ActiveStressShake;
 

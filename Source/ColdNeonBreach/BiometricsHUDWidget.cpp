@@ -94,12 +94,14 @@ void UBiometricsHUDWidget::TryBindToPlayerComponents()
 			PlayerTactical->OnAmmoChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
 			PlayerTactical->OnEMPCountChanged.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
 			PlayerTactical->OnHackMinigameUpdated.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
+			PlayerTactical->OnExtractionUpdated.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleExtractionUpdated);
 
 			// Push the current/default state so the Blueprint can initialise its widgets.
 			HandleAmmoChanged(PlayerTactical->CurrentAmmo, PlayerTactical->MaxAmmo);
 			HandleEMPCountChanged(PlayerTactical->EMPChips);
 			HandleInteractionPromptChanged(false, FText::GetEmpty());
 			HandleHackMinigameUpdated(false, FText::GetEmpty(), TArray<int32>(), 0);
+			HandleExtractionUpdated(false, 0.0f);
 		}
 	}
 
@@ -182,6 +184,7 @@ void UBiometricsHUDWidget::UnbindAll()
 		PlayerTactical->OnAmmoChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleAmmoChanged);
 		PlayerTactical->OnEMPCountChanged.RemoveDynamic(this, &UBiometricsHUDWidget::HandleEMPCountChanged);
 		PlayerTactical->OnHackMinigameUpdated.RemoveDynamic(this, &UBiometricsHUDWidget::HandleHackMinigameUpdated);
+		PlayerTactical->OnExtractionUpdated.RemoveDynamic(this, &UBiometricsHUDWidget::HandleExtractionUpdated);
 	}
 	PlayerTactical = nullptr;
 
@@ -267,6 +270,11 @@ void UBiometricsHUDWidget::HandleEMPCountChanged(int32 NewEMPCount)
 void UBiometricsHUDWidget::HandleHackMinigameUpdated(bool bIsActive, FText ProtocolTitle, const TArray<int32>& TargetSequence, int32 CurrentStepIndex)
 {
 	BP_OnHackMinigameUpdated(bIsActive, ProtocolTitle, TargetSequence, CurrentStepIndex);
+}
+
+void UBiometricsHUDWidget::HandleExtractionUpdated(bool bIsActive, float Progress)
+{
+	BP_OnExtractionUpdated(bIsActive, Progress);
 }
 
 void UBiometricsHUDWidget::HandleHUDMessage(FText Message, ECNMessageSeverity Severity, float Duration)
