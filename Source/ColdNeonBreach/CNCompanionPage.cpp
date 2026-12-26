@@ -11,6 +11,8 @@
 //   GET /audio?f=<file> (step 5): the "say" audiofile (Kaelen / PA only) played through a Web Audio radio chain.
 //   GET /logs, POST /decrypt?id=&answer=, POST /codex?id= (step 5b): encrypted logs, Redaction puzzle, send to Kaelen.
 //   /state "logRev" changes when the logs change; events log_new / log_decrypted / log_sent / log_fail.
+//   GET /cam?id=<camera map id> (step 6): JPEG of that camera (~3 fps while the feed is open; Trace rises),
+//   or 409 {"error":"looped|off|blackout|reverse"} = NO SIGNAL. Map cameras carry "name".
 
 namespace
 {
@@ -218,6 +220,25 @@ R"CNHTML(#auVol{flex:1;accent-color:#e9e4d6;height:18px;min-width:0}
 #lgSend{font-size:14px;padding:13px 0}
 #lgSend:active{background:var(--ink);color:var(--bg)}
 #lgNote{text-align:left;font-size:11px}
+#cam{position:fixed;inset:0;z-index:39;display:none;flex-direction:column;gap:12px;background:var(--bg);padding:14px 16px 16px;max-width:560px;margin:0 auto}
+#cam.show{display:flex}
+#camHead{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:.24em;color:var(--ash);border-bottom:1px solid var(--dim);padding-bottom:8px}
+#camHead b{color:var(--ink)}
+#camHead button{font-size:10px;padding:4px 10px;border-color:var(--dim);color:var(--ash)}
+#camBox{position:relative;width:100%;aspect-ratio:16/9;background:#050505;border:1px solid var(--line);overflow:hidden}
+#camImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:grayscale(1) contrast(1.3) brightness(1.05);image-rendering:pixelated}
+#camScan{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 55%,rgba(0,0,0,.7) 100%),repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 1px,transparent 1px 3px);animation:camroll 7s linear infinite}
+@keyframes camroll{0%{background-position:0 0,0 0}100%{background-position:0 0,0 60px}}
+#camTs{position:absolute;left:8px;bottom:6px;font-size:10px;letter-spacing:.16em;color:var(--ink);text-shadow:0 0 3px #000}
+#camRec{position:absolute;right:8px;top:6px;font-size:10px;letter-spacing:.2em;color:var(--red);font-weight:700;animation:rec 1.2s steps(1) infinite}
+#camNo{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:repeating-linear-gradient(0deg,#0d0d0c 0 2px,#151513 2px 4px);text-align:center}
+#camNo.show{display:flex}
+#camNo b{font-size:20px;letter-spacing:.22em;color:var(--ash);animation:rec 2.4s steps(1) infinite}
+#camNo span{font-size:10px;letter-spacing:.18em;color:var(--ash)}
+#camLoop{font-size:13px;padding:12px 0}
+#camLoop:disabled{border-color:var(--dim);color:var(--dim)}
+#camLoop:active:not(:disabled){background:var(--ink);color:var(--bg)}
+#camNote{font-size:10px}
 footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);padding-top:8px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -282,6 +303,12 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
   <button id="lgSend">SEND TO KAELEN</button>
   <div id="lgNote" class="sub"></div>
  </div>
+</div>
+<div id="cam">
+ <div id="camHead"><span><b id="camName">CAM</b> // <span id="camState">LIVE</span> // TRACE <b id="camTr">0</b></span><button id="camClose">CLOSE</button></div>
+ <div id="camBox"><img id="camImg" alt=""><div id="camScan"></div><div id="camTs"></div><div id="camRec">REC</div><div id="camNo"><b>NO SIGNAL</b><span id="camWhy"></span></div></div>
+ <button id="camLoop">LOOP THIS CAMERA</button>
+ <div id="camNote" class="sub">THE MINISTRY NOTICES WHO WATCHES. TRACE RISES WHILE THIS FEED IS OPEN.</div>
 </div>
 <div id="flash"></div>
 <div id="result"><h1 id="resTitle"></h1><div class="sub" id="resSub"></div></div>
@@ -349,15 +376,16 @@ function apply(s){
  lgSync(s);
  var w=s.whisper;
  $("black").classList.toggle("show",!!w&&w.link==="blackout");
- if(w&&w.link==="blackout"){$("blackSub").textContent="CARRIER LOST // RETRY IN "+Math.ceil(w.timer)+"S";closePick()}
- if(w&&w.link==="reverse"){closePick();lgShut();show("sRev");drawRev(w);return}
+ if(w&&w.link==="blackout"){$("blackSub").textContent="CARRIER LOST // RETRY IN "+Math.ceil(w.timer)+"S";closePick();camShut()}
+ if(w&&w.link==="reverse"){closePick();lgShut();camShut();show("sRev");drawRev(w);return}
  revKey="";
- if(!s.active){show("sIdle");drawOps(s);return}
- closePick();lgShut();
+ if(!s.active){show("sIdle");drawOps(s);if(CAM.id>=0){camUi()}return}
+ closePick();lgShut();camShut();
  show("sHack");
  $("abort").classList.toggle("show",!!s.remote);
  var pct=Math.min(100,100*s.bpm/Math.max(1,s.maxBpm));
- $("bpmFill").style.width=pct+"%";
+)CNHTML",
+R"CNHTML( $("bpmFill").style.width=pct+"%";
  $("bpmMark").style.left=Math.min(100,100*s.glitchBpm/Math.max(1,s.maxBpm))+"%";
  $("bpmVal").textContent=s.bpm;
  var route=s.mode==="route"&&s.puzzle;
@@ -391,8 +419,7 @@ var EVTXT={level:function(t){return "SECTOR "+t},hack_start:function(t){return "
  log_sent:function(t){return "SENT TO KAELEN: "+t.toUpperCase()},log_fail:function(){return "REDACTION FAILED // TRACE UP"}};
 var EVWARN={cam_alert:1,ice_trace:1,ability_denied:1,reverse_start:1,counter_fail:1,counter_timeout:1,blackout_start:1,hack_error:1,log_fail:1};
 var REASON={cooldown:"RECHARGING",busy:"LINE BUSY",target:"TARGET LOST",hacked:"ALREADY OPEN",reverse:"TRACE IN PROGRESS",
-)CNHTML",
-R"CNHTML( blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
+ blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
  wrong:"WRONG SIGNATURE",state:"ALREADY DECRYPTED",denied:"MINISTRY LOCK // CANNOT SEND",id:"SHARD LOST",answer:"BAD ANSWER",looped:"ALREADY LOOPED",nohack:"NOTHING TO ABORT",unknown:"UNKNOWN COMMAND",error:"RELAY ERROR"};
 
 function toast(msg,bad,ok){var t=$("toast");t.textContent=msg;t.classList.toggle("bad",!!bad);t.classList.toggle("ok",!!ok);t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove("on")},ok?2200:1600)}
@@ -545,7 +572,8 @@ function lgSync(s){
  LG.busy=true;var want=s.logRev;
  api("/logs").then(function(r){LG.rev=want;LG.list=r.logs||[];lgDraw()}).catch(function(){}).then(function(){LG.busy=false});
 }
-function lgFind(id){var o=null;LG.list.forEach(function(l){if(l.id===id){o=l}});return o}
+)CNHTML",
+R"CNHTML(function lgFind(id){var o=null;LG.list.forEach(function(l){if(l.id===id){o=l}});return o}
 function lgFill(l){var f=LG.fill[l.id];if(!f||f.length!==l.bars.length){f=l.bars.map(function(){return -1});LG.fill[l.id]=f}return f}
 function lgDraw(){
  var locked=0;LG.list.forEach(function(l){if(l.state==="locked"){locked++}});
@@ -555,7 +583,7 @@ function lgDraw(){
  var l=LG.open>=0?lgFind(LG.open):null;
  if(l){lgView(l)}else{LG.open=-1;lgList()}
 }
-function lgShow(id){LG.open=id;$("logs").classList.add("show");$("logs").scrollTop=0;lgDraw()}
+function lgShow(id){camShut();LG.open=id;$("logs").classList.add("show");$("logs").scrollTop=0;lgDraw()}
 function lgShut(){$("logs").classList.remove("show");LG.open=-1}
 function lgList(){
  $("lgView").classList.remove("show");$("lgList").style.display="flex";
@@ -579,8 +607,7 @@ function lgView(l){
  st.className="st";st.textContent=locked?"ENCRYPTED // LEVEL "+l.level:(l.state==="codex"?"IN KAELEN'S CODEX":"DECRYPTED");
  meta.appendChild(st);meta.appendChild(document.createTextNode(" // "+String(l.author||"UNKNOWN").toUpperCase()));
  body.innerHTML="";fb.innerHTML="";
-)CNHTML",
-R"CNHTML( fb.style.display=locked?"flex":"none";$("lgAct").style.display=locked?"flex":"none";
+ fb.style.display=locked?"flex":"none";$("lgAct").style.display=locked?"flex":"none";
  $("lgSend").style.display=l.state==="decrypted"&&l.canSend?"block":"none";
  if(locked){
   var f=lgFill(l),cur=f.indexOf(-1);
@@ -630,6 +657,42 @@ function lgSend(){
  }).catch(function(){toast("NO CARRIER",true)}).then(function(){$("lgSend").disabled=false});
 }
 
+/* Camera feed (step 6). Tap a camera on the map (no ability armed). GET /cam?id= returns a JPEG (the PC
+   sends at most ~3 new frames a second) or a 409 with the reason there is no picture. Trace rises while open. */
+var CAM={id:-1,name:"",busy:false,url:"",tk:0};
+var CAMWHY={looped:"FEED ON LOOP // IT IS WATCHING YESTERDAY",off:"CAMERA OFFLINE",blackout:"CARRIER LOST",reverse:"TRACE IN PROGRESS",camera:"CAMERA LOST",capture:"RELAY ERROR",error:"RELAY ERROR"};
+function camOpen(c){
+ lgShut();disarm();CAM.id=c.id;CAM.name=c.name||("CAM-"+c.id);clearTimeout(CAM.tk);
+ $("camName").textContent=CAM.name;$("camImg").removeAttribute("src");camNo("");camUi();
+ $("cam").classList.add("show");vib(15);camPull();
+}
+function camShut(){
+ if(CAM.id<0){return}
+ CAM.id=-1;clearTimeout(CAM.tk);$("cam").classList.remove("show");
+ if(CAM.url){URL.revokeObjectURL(CAM.url);CAM.url=""}
+}
+function camNo(why){$("camNo").classList.toggle("show",!!why);$("camWhy").textContent=why?(CAMWHY[why]||String(why).toUpperCase()):"";$("camState").textContent=why?"NO SIGNAL":"LIVE";$("camRec").style.display=why?"none":"block"}
+function camPull(){
+ if(CAM.id<0||CAM.busy){return}
+ CAM.busy=true;var id=CAM.id,t0=Date.now();
+ fetch("/cam?id="+id+"&code="+encodeURIComponent(code),{cache:"no-store"}).then(function(r){
+  var ct=r.headers.get("content-type")||"";
+  if(r.ok&&ct.indexOf("image")===0){return r.blob().then(function(b){if(CAM.id!==id){return 0}var u=URL.createObjectURL(b),old=CAM.url;CAM.url=u;$("camImg").src=u;if(old){URL.revokeObjectURL(old)}camNo("");return 1})}
+  return r.json().then(function(j){if(CAM.id===id){camNo(j.error||"error")}return 2},function(){if(CAM.id===id){camNo("error")}return 2});
+ }).catch(function(){if(CAM.id===id){camNo("error")}return 2}).then(function(k){
+  CAM.busy=false;if(CAM.id!==id){return}
+  CAM.tk=setTimeout(camPull,k===1?Math.max(60,330-(Date.now()-t0)):1000);
+ });
+}
+function camLoopAb(){var o=null;((last&&last.whisper&&last.whisper.abilities)||[]).forEach(function(a){if(a.name==="loop"){o=a}});return o}
+function camUi(){
+ var w=last&&last.whisper;$("camTr").textContent=w?Math.round(w.trace||0):"-";
+ var a=camLoopAb(),b=$("camLoop");b.style.display=a?"block":"none";if(!a){return}
+ b.disabled=!a.on||a.left>0;b.textContent=!a.on?"LOOP OFFLINE":(a.left>0?"LOOP RECHARGE "+a.left.toFixed(1)+"S":"LOOP THIS CAMERA // TRACE +"+a.cost);
+}
+function pad2(n){return(n<10?"0":"")+n}
+setInterval(function(){if(CAM.id<0){return}var d=new Date();$("camTs").textContent=CAM.name+"  "+d.getFullYear()+"."+pad2(d.getMonth()+1)+"."+pad2(d.getDate())+"  "+pad2(d.getHours())+":"+pad2(d.getMinutes())+":"+pad2(d.getSeconds())},250);
+
 function useAbility(a){
  if(a.target==="none"){send(a.name,"");return}
  if(armed&&armed.name===a.name){disarm();return}
@@ -644,7 +707,7 @@ var PICKTXT={enemy:"TAP AN ENEMY",terminal:"TAP A TERMINAL",camera:"TAP A CAMERA
 function armUi(){
  Array.prototype.forEach.call($("abil").children,function(b){b.classList.toggle("armed",!!armed&&b.getAttribute("data-n")===armed.name)});
  $("mapBox").classList.toggle("armed",!!armed);
- var t="SCHEMATIC // LIVE";
+ var t=map&&map.cameras&&map.cameras.length?"SCHEMATIC // TAP A CAMERA TO WATCH":"SCHEMATIC // LIVE";
  if(armed){t=armed.label+" // "+(PICKTXT[armed.target]||"TAP THE MAP");if(map&&armed.target!=="point"&&!targets(armed).length){t=armed.label+" // NO VALID TARGETS"}}
  $("mapHint").textContent=t;
 }
@@ -661,7 +724,7 @@ function mapOn(){return !!(last&&last.whisper)&&$("sIdle").classList.contains("s
 function pollMap(){
  if(mapBusy||!mapOn()){return}
  mapBusy=true;
- api("/map").then(function(m){map=m;drawMap();if(armed){armUi()}}).catch(function(){}).then(function(){mapBusy=false});
+ api("/map").then(function(m){map=m;drawMap();armUi()}).catch(function(){}).then(function(){mapBusy=false});
 }
 
 /* World (X forward/north, Y right/east) to SVG: x = Y, y = -X. UE yaw 0 = +X, 90 = +Y. */
@@ -695,10 +758,13 @@ function drawMap(){
   if(c.state==="looped"){label(p[0]+7*u,p[1]-6*u,"LOOP "+Math.ceil(c.left||0),"",marks)}
   else if(c.state==="suspicious"){label(p[0]+7*u,p[1]-6*u,(c.det||0)+"%","",marks)}
   else if(c.state==="alert"){label(p[0]+7*u,p[1]-6*u,"ALARM","red",marks)}
+  else{label(p[0]+7*u,p[1]-6*u,c.name||"","",marks)}
+  if(c.id===CAM.id){el("circle",{"class":"tgt",cx:p[0],cy:p[1],r:12*u},marks)}
  });
  (m.enemies||[]).forEach(function(e){
   var p=P(e.x,e.y),d=dir(e.yaw),n=[-d[1],d[0]];
-  if(e.state!=="down"){wedge(e,e.state,cones)}
+)CNHTML",
+R"CNHTML(  if(e.state!=="down"){wedge(e,e.state,cones)}
   var tip=[p[0]+d[0]*9*u,p[1]+d[1]*9*u],l=[p[0]-d[0]*5*u+n[0]*6*u,p[1]-d[1]*5*u+n[1]*6*u],r=[p[0]-d[0]*5*u-n[0]*6*u,p[1]-d[1]*5*u-n[1]*6*u];
   el("polygon",{"class":"foe "+e.state,points:tip.join(",")+" "+l.join(",")+" "+r.join(",")},marks);
   if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:13*u},marks)}
@@ -714,7 +780,15 @@ function drawMap(){
 }
 
 function mapTap(ev){
- if(!armed||!map){return}
+ if(!map){return}
+ if(!armed){
+  var cs=$("map"),cm=cs.getScreenCTM();if(!cm){return}
+  var cp=cs.createSVGPoint();cp.x=ev.clientX;cp.y=ev.clientY;
+  var cq=cp.matrixTransform(cm.inverse()),cx=-cq.y,cy=cq.x,cb=null,cd=Infinity,cl=32*mapU;
+  (map.cameras||[]).forEach(function(c){var dx=c.x-cx,dy=c.y-cy,d=dx*dx+dy*dy;if(d<cd){cd=d;cb=c}});
+  if(cb&&cd<=cl*cl){ev.preventDefault();camOpen(cb)}
+  return;
+ }
  ev.preventDefault();
  var svg=$("map"),ctm=svg.getScreenCTM();if(!ctm){return}
  var pt=svg.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;
@@ -808,8 +882,7 @@ function drawBoard(p){
  }
  var sy=p.source*100+50,ty=p.target*100+50,W=n*100;
  srcEl.setAttribute("d","M-30 "+(sy-16)+" L-4 "+sy+" L-30 "+(sy+16)+" Z");
-)CNHTML",
-R"CNHTML( tgtEl.setAttribute("d","M"+(W+4)+" "+(ty-16)+" L"+(W+30)+" "+ty+" L"+(W+4)+" "+(ty+16)+" Z");
+ tgtEl.setAttribute("d","M"+(W+4)+" "+(ty-16)+" L"+(W+30)+" "+ty+" L"+(W+4)+" "+(ty+16)+" Z");
  tgtEl.classList.toggle("lit",!!p.solved);
  $("board").classList.toggle("trace",!!p.ice);
 }
@@ -838,7 +911,7 @@ $("auBtn").addEventListener("click",function(){
 $("auVol").value=Math.round(AU.vol*100);
 $("auVol").addEventListener("input",function(){AU.vol=$("auVol").value/100;localStorage.setItem("cnVol",String(AU.vol));if(!AU.on){AU.on=true;localStorage.setItem("cnAudio","1")}auUnlock()});
 document.addEventListener("pointerdown",function(){if(AU.on&&!(AU.ctx&&AU.ctx.state==="running")){auUnlock()}},true);
-document.addEventListener("visibilitychange",function(){if(document.hidden){auStop(false)}});
+document.addEventListener("visibilitychange",function(){if(document.hidden){auStop(false);camShut()}});
 auUi();
 $("mapCancel").addEventListener("click",disarm);
 $("lgBtn").addEventListener("click",function(){vib(10);closePick();lgShow(-1)});
@@ -846,6 +919,8 @@ $("lgClose").addEventListener("click",function(){if(LG.open>=0){lgShow(-1)}else{
 $("lgSubmit").addEventListener("click",lgSubmit);
 $("lgClear").addEventListener("click",function(){var l=lgFind(LG.open);if(l){delete LG.fill[l.id];lgView(l)}});
 $("lgSend").addEventListener("click",lgSend);
+$("camClose").addEventListener("click",camShut);
+$("camLoop").addEventListener("click",function(){if(CAM.id<0){return}var a=camLoopAb();if(a&&a.on&&!(a.left>0)){send("loop","&target="+CAM.id)}});
 $("map").addEventListener("pointerdown",mapTap);
 setInterval(pollMap,200);
 window.addEventListener("resize",drawMap);

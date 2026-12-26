@@ -124,6 +124,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Alarm")
 	bool bStartEnabled = true;
 
+	// --- Phone feed (Whisper Ops step 6) ---
+
+	/** Name on the phone map and feed, e.g. CAM-C1. Empty = CAM-<map id>. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Feed")
+	FString CameraName;
+
 	// --- Look ---
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera|Look")

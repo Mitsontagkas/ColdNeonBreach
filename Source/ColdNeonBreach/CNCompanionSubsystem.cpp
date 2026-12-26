@@ -12,6 +12,7 @@
 #include "BlastDoor.h"
 #include "HidingSpot.h"
 #include "CNSecurityCamera.h"
+#include "CNCameraFeed.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "EngineUtils.h"
 #include "HttpServerModule.h"
@@ -172,6 +173,12 @@ namespace CNCompanion
 			}
 		}));
 #endif
+
+	/** Camera feed (step 6): at most one new frame per interval (~3 fps), JPEG quality 0-100. [TUNE] */
+	static constexpr double CamFrameInterval = 0.3;
+	static constexpr int32 CamJpegQuality = 70;
+	/** Longest gap between two frames that is charged as Trace. */
+	static constexpr double CamTraceMaxGap = 0.5;
 
 	static TUniquePtr<FHttpServerResponse> MakeJson(const FString& Json, EHttpServerResponseCodes Code = EHttpServerResponseCodes::Ok)
 	{
@@ -384,6 +391,7 @@ bool UCNCompanionSubsystem::StartServer()
 		{ TEXT("/logs"),   EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Logs },
 		{ TEXT("/decrypt"), EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Decrypt },
 		{ TEXT("/codex"),  EHttpServerRequestVerbs::VERB_POST, ECNCompanionRoute::Codex },
+		{ TEXT("/cam"),    EHttpServerRequestVerbs::VERB_GET,  ECNCompanionRoute::Cam },
 	};
 
 	for (const FRouteDef& Def : Routes)
@@ -572,6 +580,10 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 	if (InRoute == ECNCompanionRoute::Audio)
 	{
 		return ProcessAudio(Query);
+	}
+	if (InRoute == ECNCompanionRoute::Cam)
+	{
+		return ProcessCam(Query);
 	}
 	if (InRoute == ECNCompanionRoute::Logs || InRoute == ECNCompanionRoute::Decrypt || InRoute == ECNCompanionRoute::Codex)
 	{
@@ -1027,6 +1039,73 @@ int32 UCNCompanionSubsystem::PushEvent(FName Type, const FString& Text, AActor* 
 }
 
 // -------------------------------------------------------------------------------------------------
+// Whisper Ops: camera feed (step 6)
+// -------------------------------------------------------------------------------------------------
+
+TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessCam(const TMap<FString, FString>& Query)
+{
+	int32 Id = INDEX_NONE;
+	if (!CNCompanion::ParseInt(Query.Find(TEXT("id")), Id))
+	{
+		return CNCompanion::MakeError(TEXT("id"), EHttpServerResponseCodes::BadRequest);
+	}
+	ACNSecurityCamera* Camera = Cast<ACNSecurityCamera>(FindMapActor(Id));
+	UWorld* World = Camera ? Camera->GetWorld() : nullptr;
+	if (!Camera || !World)
+	{
+		return CNCompanion::MakeError(TEXT("camera"), EHttpServerResponseCodes::NotFound);
+	}
+
+	// No picture: the phone shows NO SIGNAL with the reason. 409 = "try again later".
+	UCNWhisperOpsComponent* Ops = WhisperOps.Get();
+	const TCHAR* NoSignal = nullptr;
+	if (Ops && Ops->GetLinkState() == ECNWhisperLinkState::Blackout) NoSignal = TEXT("blackout");
+	else if (Ops && Ops->GetLinkState() == ECNWhisperLinkState::ReverseHack) NoSignal = TEXT("reverse");
+	else if (Camera->GetCameraState() == ECNCameraState::Looped) NoSignal = TEXT("looped");
+	else if (Camera->GetCameraState() == ECNCameraState::Disabled) NoSignal = TEXT("off");
+	if (NoSignal)
+	{
+		return CNCompanion::MakeError(NoSignal, EHttpServerResponseCodes::Conflict);
+	}
+
+	const double Now = FPlatformTime::Seconds();
+	if (CamJpeg.Num() == 0 || CamJpegId != Id || Now - CamJpegTime >= CNCompanion::CamFrameInterval)
+	{
+		ACNCameraFeed* Feed = CameraFeed.Get();
+		if (!Feed || Feed->GetWorld() != World)
+		{
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			SpawnParams.ObjectFlags |= RF_Transient;
+			Feed = World->SpawnActor<ACNCameraFeed>(ACNCameraFeed::StaticClass(), FTransform::Identity, SpawnParams);
+			CameraFeed = Feed;
+		}
+
+		TArray<uint8> Jpeg;
+		if (!Feed || !Feed->CaptureJpeg(Camera, CNCompanion::CamJpegQuality, Jpeg))
+		{
+			return CNCompanion::MakeError(TEXT("capture"), EHttpServerResponseCodes::ServerError);
+		}
+
+		// Watching costs Trace (GO 6: B1): charged per new frame for the time since the previous one,
+		// capped so reopening the feed after a pause does not charge the gap.
+		if (Ops && !World->IsPaused() && CamJpegTime > 0.0)
+		{
+			Ops->AddTrace(CamTracePerSecond * static_cast<float>(FMath::Min(Now - CamJpegTime, CNCompanion::CamTraceMaxGap)));
+		}
+
+		CamJpeg = MoveTemp(Jpeg);
+		CamJpegId = Id;
+		CamJpegTime = Now;
+	}
+
+	TArray<uint8> Body = CamJpeg;
+	TUniquePtr<FHttpServerResponse> Response = FHttpServerResponse::Create(MoveTemp(Body), FString(TEXT("image/jpeg")));
+	Response->Headers.Add(TEXT("Cache-Control"), TArray<FString>{ TEXT("no-store") });
+	return Response;
+}
+
+// -------------------------------------------------------------------------------------------------
 // Whisper Ops: encrypted logs (step 5b)
 // -------------------------------------------------------------------------------------------------
 
@@ -1433,7 +1512,9 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			ACNSecurityCamera* Camera = *It;
 			const FVector Location = Camera->GetActorLocation();
 			const TSharedRef<FJsonObject> CameraJson = MakeShared<FJsonObject>();
-			CameraJson->SetNumberField(TEXT("id"), GetMapId(Camera));
+			const int32 CameraId = GetMapId(Camera);
+			CameraJson->SetNumberField(TEXT("id"), CameraId);
+			CameraJson->SetStringField(TEXT("name"), Camera->CameraName.IsEmpty() ? FString::Printf(TEXT("CAM-%d"), CameraId) : Camera->CameraName);
 			CNCompanion::SetInt(CameraJson, TEXT("x"), Location.X);
 			CNCompanion::SetInt(CameraJson, TEXT("y"), Location.Y);
 			CNCompanion::SetInt(CameraJson, TEXT("yaw"), Camera->GetViewYaw());

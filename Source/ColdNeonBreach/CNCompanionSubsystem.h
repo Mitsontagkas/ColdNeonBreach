@@ -18,6 +18,7 @@ class IHttpRouter;
 class UTacticalComponent;
 class UBiometricsComponent;
 class UCNWhisperOpsComponent;
+class ACNCameraFeed;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnCNCompanionStatusChanged, bool, bListening, FText, Url, FText, PairCode, bool, bPhoneConnected);
 
@@ -33,7 +34,8 @@ enum class ECNCompanionRoute : uint8
 	Audio,
 	Logs,
 	Decrypt,
-	Codex
+	Codex,
+	Cam
 };
 
 /**
@@ -180,6 +182,9 @@ public:
 	/** Native handler of POST /ability. Bind with BindUObject; unbind on EndPlay. */
 	FCNWhisperAbilityHandler WhisperAbilityHandler;
 
+	/** Trace per second while Whisper watches a camera feed on the phone (GO 6: B1). [TUNE] */
+	float CamTracePerSecond = 0.5f;
+
 	/** Fired for POST /ability only while WhisperAbilityHandler is unbound (Blueprint prototyping). */
 	UPROPERTY(BlueprintAssignable, Category = "ColdNeon|Companion")
 	FOnCNWhisperAbilityRequested OnWhisperAbilityRequested;
@@ -225,6 +230,9 @@ private:
 
 	/** Step 5b: GET /logs, POST /decrypt?id=&answer=, POST /codex?id= (UCNLogSubsystem). */
 	TUniquePtr<FHttpServerResponse> ProcessLogs(ECNCompanionRoute InRoute, const TMap<FString, FString>& Query);
+
+	/** Step 6: GET /cam?id=<camera map id>: JPEG of what the camera sees (ACNCameraFeed). */
+	TUniquePtr<FHttpServerResponse> ProcessCam(const TMap<FString, FString>& Query);
 	FString BuildMapJson();
 	bool StartServer();
 	void StopServer();
@@ -309,6 +317,13 @@ private:
 
 	// --- Whisper Ops: gameplay ---
 	TWeakObjectPtr<UCNWhisperOpsComponent> WhisperOps;
+
+	// --- Camera feed (step 6) ---
+	TWeakObjectPtr<ACNCameraFeed> CameraFeed;
+	/** Last frame sent; reused for requests within CamFrameInterval (max 3 fps, whatever the phone asks). */
+	TArray<uint8> CamJpeg;
+	int32 CamJpegId = INDEX_NONE;
+	double CamJpegTime = 0.0;
 	/** The active Signal Route belongs to Whisper (remote), not to Kaelen's terminal hack. */
 	bool bRemoteRoute = false;
 	void EndRemoteRoute(bool bBreached);
