@@ -48,6 +48,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Armor")
 	float ArmorDamageMultiplier = 0.25f;
 
+	/** Hits land (and are answered) but never take health away: the Goliath cannot be killed (GDD 4.3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Armor")
+	bool bInvulnerable = false;
+
 	// reg coliss 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|RegionalDamage")
 	FName WeakSpotBoneName = FName("head");
@@ -58,6 +62,10 @@ public:
 	// emp stun
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|EMP")
 	bool bCanBeStunnedByEMP = true;
+
+	/** Longest EMP stun this unit takes. 0 = the full duration of the EMP. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|EMP", meta = (ClampMin = "0.0", Units = "s"))
+	float MaxEMPStunSeconds = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|EMP")
 	bool bIsStunned = false;

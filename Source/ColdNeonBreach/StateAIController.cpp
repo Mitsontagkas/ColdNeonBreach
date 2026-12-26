@@ -9,6 +9,7 @@
 #include "NavigationSystem.h"
 #include "BrainComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BlackboardComponent.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
@@ -22,6 +23,12 @@
 #include "ColdNeonBreach.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonAI"
+
+namespace CNBrainKeys
+{
+	static const FName TargetActor(TEXT("TargetActor"));
+	static const FName SearchLocation(TEXT("SearchLocation"));
+}
 
 AStateAIController::AStateAIController()
 {
@@ -79,12 +86,24 @@ void AStateAIController::OnPossess(APawn* InPawn)
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
 			EnemyArchetype = EEnemyArchetype::HeavyGoliath;
-			AttackRange = 350.0f;
+			AttackRange = 200.0f;      // blueprint C4: grab range (BT_Goliath uses its own value)
 			AttackBPMPenalty = 40.0f;
 			AttackInterval = 2.2f;
 			ArrestRange = 0.0f;
 			bAttackTerminates = true;  // GDD: Goliath (Unit-93) kills
-			ApplySightMetrics(1500.0f, 75.0f);  // unchanged: Goliath hunts by hearing (S6/S7 decide)
+			ApplySightMetrics(800.0f, 60.0f);  // blueprint C4: hunts by hearing [TUNE]
+
+			// GDD 4.3: cannot be killed, an EMP only staggers it.
+			if (UHealthComponent* GoliathHealth = InPawn->FindComponentByClass<UHealthComponent>())
+			{
+				GoliathHealth->bInvulnerable = true;
+				GoliathHealth->MaxEMPStunSeconds = 2.0f;
+			}
+
+			if (!GetBrainTree())
+			{
+				UE_LOG(LogCNAI, Warning, TEXT("%s has no Brain Tree in its CN Patrol component: old FSM, no search or grab wind-up"), *GetNameSafe(InPawn));
+			}
 		}
 		else
 		{
@@ -180,6 +199,7 @@ void AStateAIController::ReleaseDangerContribution()
 void AStateAIController::ResetCombatState()
 {
 	StopPatrolTree();
+	StopBrainTree();
 	StopWatchingSuspect(false);
 	ReleaseDangerContribution();
 
@@ -486,6 +506,9 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 		return;
 	}
 
+	// S7: sight is polled by the tree's senses service.
+	if (GetBrainTree()) return;
+
 	if (UBiometricsComponent* BioComp = Actor->FindComponentByClass<UBiometricsComponent>())
 	{
 		if (Stimulus.Type == SightID)
@@ -569,10 +592,132 @@ void AStateAIController::ResumePatrol()
 	ClearFocus(EAIFocusPriority::Gameplay);
 	TriggerDroneScanner(false);
 
+	if (StartBrainTree()) return;
+
 	if (!StartPatrolTree())
 	{
 		MoveToRandomWaypoint();
 	}
+}
+
+UBehaviorTree* AStateAIController::GetBrainTree() const
+{
+	const UCNPatrolComponent* Patrol = GetPawn() ? GetPawn()->FindComponentByClass<UCNPatrolComponent>() : nullptr;
+	return Patrol ? Patrol->BrainTree.Get() : nullptr;
+}
+
+bool AStateAIController::StartBrainTree()
+{
+	UBehaviorTree* Tree = GetBrainTree();
+	if (!Tree) return false;
+	if (bBrainTreeActive) return true;
+
+	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
+
+	// Set first: the tree may already move the pawn while it starts.
+	bBrainTreeActive = true;
+	if (!RunBehaviorTree(Tree))
+	{
+		bBrainTreeActive = false;
+		return false;
+	}
+
+	const UBlackboardComponent* Board = GetBlackboardComponent();
+	if (!Board || Board->GetKeyID(CNBrainKeys::TargetActor) == FBlackboard::InvalidKey
+		|| Board->GetKeyID(CNBrainKeys::SearchLocation) == FBlackboard::InvalidKey)
+	{
+		UE_LOG(LogCNAI, Warning, TEXT("%s: the Blackboard of %s needs the keys TargetActor (Object) and SearchLocation (Vector)"),
+			*GetNameSafe(GetPawn()), *GetNameSafe(Tree));
+	}
+
+	UE_LOG(LogCNAI, Log, TEXT("%s runs %s"), *GetNameSafe(GetPawn()), *GetNameSafe(Tree));
+	return true;
+}
+
+void AStateAIController::StopBrainTree()
+{
+	if (!bBrainTreeActive) return;
+	bBrainTreeActive = false;
+
+	if (BrainComponent)
+	{
+		BrainComponent->StopLogic(TEXT("Pawn out of action"));
+	}
+	if (UBlackboardComponent* Board = GetBlackboardComponent())
+	{
+		Board->ClearValue(CNBrainKeys::TargetActor);
+		Board->ClearValue(CNBrainKeys::SearchLocation);
+	}
+}
+
+void AStateAIController::UpdateBrainTarget(AActor* Player, UBiometricsComponent* Bio)
+{
+	if (!bBrainTreeActive || !Player) return;
+
+	LastTargetLocation = Player->GetActorLocation();
+	if (TargetPlayer == Player) return;
+
+	TargetPlayer = Player;
+	bIsInvestigating = false;
+	SetDangerContribution(Bio);
+	TriggerDroneScanner(false);
+	SetFocus(Player);
+	BroadcastAlertToAllies(Player, LastTargetLocation);
+
+	if (UBlackboardComponent* Board = GetBlackboardComponent())
+	{
+		Board->ClearValue(CNBrainKeys::SearchLocation);
+		Board->SetValueAsObject(CNBrainKeys::TargetActor, Player);
+	}
+
+	UE_LOG(LogCNAI, Log, TEXT("%s has the player, chasing"), *GetNameSafe(GetPawn()));
+	UCNMessageSubsystem::SendHUD(this, LOCTEXT("GoliathSpotted", "UNIT-93 HAS FOUND YOU"), ECNMessageSeverity::Alert, 3.0f);
+}
+
+void AStateAIController::LoseBrainTarget()
+{
+	if (!bBrainTreeActive || !TargetPlayer) return;
+
+	const UBiometricsComponent* Bio = IsValid(TargetPlayer) ? TargetPlayer->FindComponentByClass<UBiometricsComponent>() : nullptr;
+	const bool bRunEnded = Bio && Bio->bHasPassedOut;
+
+	TargetPlayer = nullptr;
+	ReleaseDangerContribution();
+	ClearFocus(EAIFocusPriority::Gameplay);
+
+	// SearchLocation before TargetActor, so the tree goes from the chase straight to the search.
+	StartInvestigation(LastTargetLocation);
+	if (UBlackboardComponent* Board = GetBlackboardComponent())
+	{
+		Board->ClearValue(CNBrainKeys::TargetActor);
+	}
+
+	if (!bRunEnded)
+	{
+		UE_LOG(LogCNAI, Log, TEXT("%s lost the player, searching"), *GetNameSafe(GetPawn()));
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("GoliathLost", "UNIT-93 LOST YOU AND IS SEARCHING"), ECNMessageSeverity::Warning, 3.0f);
+	}
+}
+
+void AStateAIController::FinishBrainSearch()
+{
+	bIsInvestigating = false;
+	TriggerDroneScanner(false);
+	if (UBlackboardComponent* Board = GetBlackboardComponent())
+	{
+		Board->ClearValue(CNBrainKeys::SearchLocation);
+	}
+	UE_LOG(LogCNAI, Log, TEXT("%s gave up the search, back to patrol"), *GetNameSafe(GetPawn()));
+}
+
+bool AStateAIController::IsWithinGrabReach(const AActor& Target, float Range) const
+{
+	const APawn* MyPawn = GetPawn();
+	if (!MyPawn) return false;
+
+	constexpr float MaxHeightDifference = 200.0f;
+	const FVector Delta = Target.GetActorLocation() - MyPawn->GetActorLocation();
+	return Delta.SizeSquared2D() <= FMath::Square(Range) && FMath::Abs(Delta.Z) <= MaxHeightDifference;
 }
 
 bool AStateAIController::StartPatrolTree()
@@ -795,6 +940,20 @@ void AStateAIController::EngageFromSuspicion(AActor* Player)
 
 void AStateAIController::StartInvestigation(const FVector& Location, float AcceptanceRadius)
 {
+	// S7: the tree walks there itself.
+	if (GetBrainTree())
+	{
+		if (!bBrainTreeActive) return;
+		bIsInvestigating = true;
+		InvestigateLocation = Location;
+		LastHeardTime = GetWorld()->GetTimeSeconds();
+		if (UBlackboardComponent* Board = GetBlackboardComponent())
+		{
+			Board->SetValueAsVector(CNBrainKeys::SearchLocation, Location);
+		}
+		return;
+	}
+
 	StopPatrolTree();
 	bIsInvestigating = true;
 	InvestigateLocation = Location;
@@ -818,6 +977,7 @@ void AStateAIController::HandlePulseHeard(const FVector& Location)
 	if (bWasInvestigating && FVector::DistSquared(Location, InvestigateLocation) < FMath::Square(SameSpotRadius))
 	{
 		// Same source: keep walking, or keep scanning here for as long as the pulse is audible.
+		LastHeardTime = GetWorld()->GetTimeSeconds();
 		if (GetWorldTimerManager().IsTimerActive(InvestigateTimerHandle))
 		{
 			GetWorldTimerManager().SetTimer(InvestigateTimerHandle, this, &AStateAIController::FinishInvestigation, ScanDuration, false);
@@ -844,8 +1004,8 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 {
 	Super::OnMoveCompleted(RequestID, Result);
 
-	// While the patrol tree runs, its task decides what happens after a move.
-	if (IsPawnIncapacitated() || bPatrolTreeActive) return;
+	// While a tree runs, its tasks decide what happens after a move.
+	if (IsPawnIncapacitated() || bPatrolTreeActive || bBrainTreeActive) return;
 
 	if (TargetPlayer != nullptr)
 	{
