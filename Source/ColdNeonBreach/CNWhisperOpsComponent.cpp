@@ -16,6 +16,8 @@
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "EngineUtils.h"
+#include "Templates/UnrealTemplate.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonWhisperOps"
 
@@ -117,6 +119,13 @@ namespace CNWhisper
 		return Ops;
 	}
 
+	/** Solo mode switch (GO 7: A2 = by hand only). Shared by every level of the session. */
+	static TAutoConsoleVariable<int32> CVarAIWhisper(
+		TEXT("CN.Whisper.AI"),
+		0,
+		TEXT("Solo mode. 1 = while no phone is linked, the AI Whisper loops cameras that are spotting Kaelen and pings enemies hunting him. 0 = off."),
+		ECVF_Default);
+
 #if !UE_BUILD_SHIPPING
 	static FAutoConsoleCommandWithWorldAndArgs CmdTrace(
 		TEXT("CN.Whisper.Trace"),
@@ -148,6 +157,51 @@ namespace CNWhisper
 			if (UCNWhisperOpsComponent* Ops = FindOnPlayer(World))
 			{
 				Ops->DebugForceBlackout();
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs CmdAbility(
+		TEXT("CN.Whisper.Ability"),
+		TEXT("Runs a Whisper ability as if the phone sent it, on the target nearest to Kaelen: CN.Whisper.Ability <ping|distract|door|loop|abort|counter> [code]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (Args.Num() == 0)
+			{
+				UE_LOG(LogCNHacking, Warning, TEXT("Usage: CN.Whisper.Ability <ping|distract|door|loop|abort|counter> [code]"));
+				return;
+			}
+			if (UCNWhisperOpsComponent* Ops = FindOnPlayer(World))
+			{
+				const FCNWhisperAbilityResult Result = Ops->DebugRunAbility(FName(*Args[0]), Args.Num() > 1 ? Args[1] : FString());
+				UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: CN.Whisper.Ability %s -> %s %s"),
+					*Args[0], Result.bAccepted ? TEXT("ok") : TEXT("denied"), *Result.Reason);
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorld CmdResetCooldowns(
+		TEXT("CN.Whisper.ResetCooldowns"),
+		TEXT("Makes every Whisper ability ready now."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			if (UCNWhisperOpsComponent* Ops = FindOnPlayer(World))
+			{
+				Ops->DebugResetCooldowns();
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorld CmdStatus(
+		TEXT("CN.Whisper.Status"),
+		TEXT("Prints link, Trace, solo mode, cooldowns and pings to the Output Log."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			if (UCNWhisperOpsComponent* Ops = FindOnPlayer(World))
+			{
+				TArray<FString> Lines;
+				Ops->DebugDescribe().ParseIntoArrayLines(Lines);
+				for (const FString& Line : Lines)
+				{
+					UE_LOG(LogCNHacking, Display, TEXT("%s"), *Line);
+				}
 			}
 		}));
 #endif
@@ -279,6 +333,8 @@ void UCNWhisperOpsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		}
 		break;
 	}
+
+	TickAI(DeltaTime);
 
 	// Expire pings.
 	if (PingedUntil.Num() > 0)
@@ -582,11 +638,15 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 	}
 	// Any other row: validated here, implemented in Blueprint through OnWhisperAbilityUsed.
 
+	// The AI Whisper (solo mode) waits longer and is never traced.
 	if (const UWorld* World = GetWorld())
 	{
-		ReadyAt.Add(Request.Ability, World->GetTimeSeconds() + Row->Cooldown);
+		ReadyAt.Add(Request.Ability, World->GetTimeSeconds() + Row->Cooldown * (bRunningAI ? AICooldownMultiplier : 1.0f));
 	}
-	AddTrace(Row->TraceCost);
+	if (!bRunningAI)
+	{
+		AddTrace(Row->TraceCost);
+	}
 
 	OnWhisperAbilityUsed.Broadcast(Request.Ability, Target, Location);
 	return Accept();
@@ -610,6 +670,233 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleCounter(const FString& Cod
 	StateTimer -= CounterFailPenalty;
 	Push(TEXT("counter_fail"));
 	return Deny(TEXT("wrong"));
+}
+
+// -------------------------------------------------------------------------------------------------
+// AI Whisper (solo mode, step 7)
+// -------------------------------------------------------------------------------------------------
+
+void UCNWhisperOpsComponent::SetAIWhisperEnabled(bool bEnabled)
+{
+	// SetByConsole, not SetByCode: a menu toggle must still work after someone typed CN.Whisper.AI.
+	CNWhisper::CVarAIWhisper->Set(bEnabled ? 1 : 0, ECVF_SetByConsole);
+}
+
+bool UCNWhisperOpsComponent::IsAIWhisperEnabled()
+{
+	return CNWhisper::CVarAIWhisper.GetValueOnGameThread() != 0;
+}
+
+bool UCNWhisperOpsComponent::IsAIWhisperActive() const
+{
+	// Offline = no phone polling (Online, ReverseHack and Blackout all leave the AI quiet).
+	return IsAIWhisperEnabled() && LinkState == ECNWhisperLinkState::Offline;
+}
+
+void UCNWhisperOpsComponent::TickAI(float DeltaTime)
+{
+	const bool bActive = IsAIWhisperActive();
+	if (bActive != bAIWasActive)
+	{
+		bAIWasActive = bActive;
+		AIThinkLeft = AIThinkInterval;
+		UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: AI Whisper %s"), bActive ? TEXT("active (solo mode, no phone)") : TEXT("idle"));
+		if (bActive)
+		{
+			UCNMessageSubsystem::SendHUD(this, LOCTEXT("AIOn", "WHISPER: NO PHONE ON THIS LINE. I'LL WATCH THE FEEDS MYSELF."), ECNMessageSeverity::Info, 3.0f);
+		}
+		OnAIWhisperChanged.Broadcast(bActive);
+	}
+	if (!bActive) return;
+
+	AIThinkLeft -= DeltaTime;
+	if (AIThinkLeft > 0.0f) return;
+	AIThinkLeft = AIThinkInterval;
+
+	// A camera about to raise the alarm matters more than a mark on a guard.
+	if (!AITryLoop())
+	{
+		AITryPing();
+	}
+}
+
+bool UCNWhisperOpsComponent::AITryLoop()
+{
+	const FCNWhisperAbilityRow* Row = FindAbility(CNWhisper::Loop);
+	if (!Row || !Row->bEnabled || GetCooldownLeft(CNWhisper::Loop) > 0.0f) return false;
+
+	ACNSecurityCamera* Best = nullptr;
+	float BestDetection = AILoopDetection;
+	for (TActorIterator<ACNSecurityCamera> It(GetWorld()); It; ++It)
+	{
+		ACNSecurityCamera* Camera = *It;
+		if (!Camera || !Camera->bAllowAILoop) continue;
+		const ECNCameraState State = Camera->GetCameraState();
+		if (State != ECNCameraState::Suspicious && State != ECNCameraState::Alert) continue;
+		if (Camera->GetDetection() >= BestDetection)
+		{
+			Best = Camera;
+			BestDetection = Camera->GetDetection();
+		}
+	}
+	return Best && RunAIAbility(CNWhisper::Loop, Best).bAccepted;
+}
+
+bool UCNWhisperOpsComponent::AITryPing()
+{
+	const FCNWhisperAbilityRow* Row = FindAbility(CNWhisper::Ping);
+	const AActor* Owner = GetOwner();
+	if (!Row || !Row->bEnabled || !Owner || GetCooldownLeft(CNWhisper::Ping) > 0.0f) return false;
+
+	APawn* Best = nullptr;
+	double BestDistSq = FMath::Square(static_cast<double>(AIPingRange));
+	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
+	{
+		AStateAIController* Controller = *It;
+		APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+		if (!Pawn || Controller->IsPawnIncapacitated() || IsEnemyPinged(Pawn)) continue;
+		if (!Controller->TargetPlayer && !Controller->bSuspectAttention) continue;
+		const double DistSq = FVector::DistSquared(Pawn->GetActorLocation(), Owner->GetActorLocation());
+		if (DistSq <= BestDistSq)
+		{
+			Best = Pawn;
+			BestDistSq = DistSq;
+		}
+	}
+	return Best && RunAIAbility(CNWhisper::Ping, Best).bAccepted;
+}
+
+FCNWhisperAbilityResult UCNWhisperOpsComponent::RunAIAbility(FName Ability, AActor* Target)
+{
+	FCNWhisperAbilityRequest Request;
+	Request.Ability = Ability;
+	Request.Target = Target;
+	UCNCompanionSubsystem* Subsystem = GetCompanion();
+	Request.TargetId = Subsystem ? Subsystem->GetMapId(Target) : INDEX_NONE;
+
+	FCNWhisperAbilityResult Result;
+	{
+		TGuardValue<bool> AIGuard(bRunningAI, true);
+		Result = HandleAbility(Request);
+	}
+
+	if (Result.bAccepted)
+	{
+		AILastAbility = Ability;
+		AILastTarget = Target;
+		AILastTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		// Same event as a phone ability, so the same Dialogue.Event.ability.<name> lines play.
+		Push(TEXT("ability"), Ability.ToString(), Target);
+	}
+	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: AI %s on %s -> %s %s"),
+		*Ability.ToString(), *GetNameSafe(Target), Result.bAccepted ? TEXT("ok") : TEXT("denied"), *Result.Reason);
+	return Result;
+}
+
+AActor* UCNWhisperOpsComponent::FindNearestTarget(ECNWhisperTarget Kind) const
+{
+	const AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || !World) return nullptr;
+
+	const FVector From = Owner->GetActorLocation();
+	AActor* Best = nullptr;
+	double BestDistSq = TNumericLimits<double>::Max();
+	auto Consider = [&](AActor* Candidate)
+	{
+		const double DistSq = FVector::DistSquared(Candidate->GetActorLocation(), From);
+		if (DistSq < BestDistSq)
+		{
+			Best = Candidate;
+			BestDistSq = DistSq;
+		}
+	};
+
+	switch (Kind)
+	{
+	case ECNWhisperTarget::Enemy:
+		for (TActorIterator<AStateAIController> It(World); It; ++It)
+		{
+			APawn* Pawn = It->GetPawn();
+			if (Pawn && !It->IsPawnIncapacitated()) Consider(Pawn);
+		}
+		break;
+	case ECNWhisperTarget::Terminal:
+		for (TActorIterator<ATerminal> It(World); It; ++It)
+		{
+			if (!It->bIsHacked) Consider(*It);
+		}
+		break;
+	case ECNWhisperTarget::Camera:
+		for (TActorIterator<ACNSecurityCamera> It(World); It; ++It)
+		{
+			if (It->GetCameraState() != ECNCameraState::Disabled && !It->IsLooped()) Consider(*It);
+		}
+		break;
+	default:
+		break;
+	}
+	return Best;
+}
+
+FCNWhisperAbilityResult UCNWhisperOpsComponent::DebugRunAbility(FName Ability, const FString& Arg)
+{
+	const FCNWhisperAbilityRow* Row = FindAbility(Ability);
+	if (!Row) return Deny(TEXT("unknown"));
+
+	FCNWhisperAbilityRequest Request;
+	Request.Ability = Ability;
+	Request.Arg = Arg;
+	const ECNWhisperTarget Kind = CNWhisper::EffectiveTarget(Ability, *Row);
+	if (Kind == ECNWhisperTarget::Point)
+	{
+		// A spot six metres in front of Kaelen.
+		if (const AActor* Owner = GetOwner())
+		{
+			Request.Location = Owner->GetActorLocation() + Owner->GetActorForwardVector() * 600.0f;
+			Request.bHasLocation = true;
+		}
+	}
+	else if (Kind != ECNWhisperTarget::None)
+	{
+		Request.Target = FindNearestTarget(Kind);
+		if (!Request.Target) return Deny(TEXT("target"));
+	}
+	UCNCompanionSubsystem* Subsystem = GetCompanion();
+	Request.TargetId = (Subsystem && Request.Target) ? Subsystem->GetMapId(Request.Target) : INDEX_NONE;
+
+	const FCNWhisperAbilityResult Result = HandleAbility(Request);
+	Push(Result.bAccepted ? TEXT("ability") : TEXT("ability_denied"), Ability.ToString(), Request.Target);
+	return Result;
+}
+
+void UCNWhisperOpsComponent::DebugResetCooldowns()
+{
+	ReadyAt.Reset();
+	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: cooldowns reset"));
+}
+
+FString UCNWhisperOpsComponent::DebugDescribe() const
+{
+	FString Out = FString::Printf(TEXT("WhisperOps: link %s, Trace %.1f, phone %s\n"),
+		CNWhisper::LinkStateCode(LinkState), Trace, IsPhoneLinked() ? TEXT("linked") : TEXT("none"));
+	Out += FString::Printf(TEXT("  Solo mode (CN.Whisper.AI): %s, AI %s\n"),
+		IsAIWhisperEnabled() ? TEXT("on") : TEXT("off"), IsAIWhisperActive() ? TEXT("acting") : TEXT("idle"));
+	for (const FName& Name : GetPhoneAbilities())
+	{
+		const float Left = GetCooldownLeft(Name);
+		Out += Left > 0.0f
+			? FString::Printf(TEXT("  %s: %.1f s\n"), *Name.ToString(), Left)
+			: FString::Printf(TEXT("  %s: ready\n"), *Name.ToString());
+	}
+	Out += FString::Printf(TEXT("  Pinged enemies: %d"), PingedUntil.Num());
+	if (!AILastAbility.IsNone())
+	{
+		const UWorld* World = GetWorld();
+		Out += FString::Printf(TEXT("\n  Last AI action: %s on %s, %.1f s ago"), *AILastAbility.ToString(),
+			*GetNameSafe(AILastTarget.Get()), World ? World->GetTimeSeconds() - AILastTime : 0.0);
+	}
+	return Out;
 }
 
 // -------------------------------------------------------------------------------------------------

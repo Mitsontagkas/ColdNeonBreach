@@ -17,7 +17,7 @@ class USoundBase;
 UENUM(BlueprintType)
 enum class ECNWhisperLinkState : uint8
 {
-	/** No phone polling. Trace decays. (AI Whisper fallback comes in a later step.) */
+	/** No phone polling. Trace decays. With solo mode on (CN.Whisper.AI 1) the AI Whisper acts (step 7). */
 	Offline,
 	/** Phone linked, abilities available. */
 	Online,
@@ -85,6 +85,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCNWhisperLinkStateChanged, ECNWh
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperTraceChanged, float, Trace);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnCNWhisperAbilityUsed, FName, Ability, AActor*, Target, FVector, Location);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCNWhisperEnemyPinged, AActor*, Enemy, float, Duration);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNWhisperAIChanged, bool, bActive);
 
 /**
  * Whisper Ops gameplay (GDD 12, step 2). Add to the player pawn (SandboxCharacter_Mover).
@@ -97,6 +98,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCNWhisperEnemyPinged, AActor*, E
  *
  * The companion subsystem stays the transport: this component binds its WhisperAbilityHandler and
  * adds the "whisper" block to GET /state.
+ *
+ * Solo mode (step 7, GO A2/B1): switched on by hand only (console CN.Whisper.AI 1, a menu calling
+ * SetAIWhisperEnabled, or [ConsoleVariables] CN.Whisper.AI=1). While no phone is linked, the AI Whisper
+ * loops a camera whose detection meter on Kaelen passes AILoopDetection and pings the nearest enemy that
+ * is suspicious of or hunting him within AIPingRange. It uses the same abilities, events and dialogue as
+ * the phone, with cooldowns x AICooldownMultiplier and no Trace. A linked phone always takes over.
+ * Gameplay Debugger: category "Whisper" (apostrophe key, then its number).
  */
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COLDNEONBREACH_API UCNWhisperOpsComponent : public UActorComponent
@@ -161,6 +169,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Abilities", meta = (ClampMin = "0", ClampMax = "255"))
 	int32 PingStencilValue = 2;
 
+	// --- AI Whisper (solo mode, step 7) ---
+
+	/** Seconds between AI Whisper decisions. [TUNE] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|AI", meta = (ClampMin = "0.1"))
+	float AIThinkInterval = 0.5f;
+
+	/** The AI loops a camera once its detection meter on Kaelen reaches this (0-1). [TUNE] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float AILoopDetection = 0.4f;
+
+	/** The AI pings the nearest enemy suspicious of or hunting Kaelen within this distance (cm). [TUNE] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|AI", meta = (ClampMin = "0"))
+	float AIPingRange = 2000.0f;
+
+	/** AI cooldowns are the ability's cooldown times this. [TUNE] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|AI", meta = (ClampMin = "1"))
+	float AICooldownMultiplier = 1.5f;
+
 	// --- Events (Blueprint: HUD, radio, VFX) ---
 
 	UPROPERTY(BlueprintAssignable, Category = "Whisper")
@@ -177,6 +203,10 @@ public:
 	/** Fired when Whisper marks an enemy (HUD marker). The outline uses PingStencilValue. */
 	UPROPERTY(BlueprintAssignable, Category = "Whisper")
 	FOnCNWhisperEnemyPinged OnEnemyPinged;
+
+	/** Fired when the AI Whisper starts or stops acting (HUD: "WHISPER (AUTO)"). */
+	UPROPERTY(BlueprintAssignable, Category = "Whisper|AI")
+	FOnCNWhisperAIChanged OnAIWhisperChanged;
 
 	// --- Queries / co-op ---
 
@@ -198,16 +228,32 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Whisper")
 	bool IsEnemyPinged(const AActor* Enemy) const;
 
+	/** Solo mode switch for the whole session (same as console CN.Whisper.AI 0/1). For a menu toggle. */
+	UFUNCTION(BlueprintCallable, Category = "Whisper|AI")
+	static void SetAIWhisperEnabled(bool bEnabled);
+
+	UFUNCTION(BlueprintPure, Category = "Whisper|AI")
+	static bool IsAIWhisperEnabled();
+
+	/** True while the AI Whisper is acting: solo mode on and no phone linked (not in reverse hack / blackout). */
+	UFUNCTION(BlueprintPure, Category = "Whisper|AI")
+	bool IsAIWhisperActive() const;
+
 	/** POST /ability handler (bound by RegisterWhisperOps). */
 	FCNWhisperAbilityResult HandleAbility(const FCNWhisperAbilityRequest& Request);
 
 	/** Writes the "whisper" block of GET /state. */
 	void WriteStateJson(const TSharedRef<FJsonObject>& Out) const;
 
-	/** Debug (console CN.Whisper.Trace / Reverse / Blackout). */
+	/** Debug (console CN.Whisper.Trace / Reverse / Blackout / Ability / ResetCooldowns / Status). */
 	void DebugSetTrace(float NewTrace);
 	void DebugForceReverseHack();
 	void DebugForceBlackout();
+	/** Runs an ability as if the phone sent it, on the target nearest to Kaelen. Arg = counter-hack code. */
+	FCNWhisperAbilityResult DebugRunAbility(FName Ability, const FString& Arg);
+	void DebugResetCooldowns();
+	/** Multi-line status for the Output Log. */
+	FString DebugDescribe() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -237,6 +283,14 @@ private:
 	void HandleRemoteRouteIce();
 	void HandleRemoteRouteEnded(bool bBreached);
 
+	// --- AI Whisper ---
+	void TickAI(float DeltaTime);
+	bool AITryLoop();
+	bool AITryPing();
+	FCNWhisperAbilityResult RunAIAbility(FName Ability, AActor* Target);
+	/** Nearest valid target of that kind to Kaelen, or null. */
+	AActor* FindNearestTarget(ECNWhisperTarget Kind) const;
+
 	UCNCompanionSubsystem* GetCompanion() const;
 	bool IsPhoneLinked() const;
 	void Push(const TCHAR* Type, const FString& Text = FString(), AActor* Subject = nullptr) const;
@@ -256,4 +310,14 @@ private:
 	TWeakObjectPtr<UCNCompanionSubsystem> Companion;
 	FDelegateHandle RemoteIceHandle;
 	FDelegateHandle RemoteEndedHandle;
+
+	/** Set while the AI Whisper runs an ability: longer cooldown, no Trace. */
+	bool bRunningAI = false;
+	bool bAIWasActive = false;
+	float AIThinkLeft = 0.0f;
+	FName AILastAbility;
+	TWeakObjectPtr<AActor> AILastTarget;
+	double AILastTime = -1000.0;
+
+	friend class FCNGameplayDebuggerCategory_Whisper;
 };

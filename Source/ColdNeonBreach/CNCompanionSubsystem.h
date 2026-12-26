@@ -324,6 +324,9 @@ private:
 	TArray<uint8> CamJpeg;
 	int32 CamJpegId = INDEX_NONE;
 	double CamJpegTime = 0.0;
+
+	friend class FCNGameplayDebuggerCategory_Whisper;
+
 	/** The active Signal Route belongs to Whisper (remote), not to Kaelen's terminal hack. */
 	bool bRemoteRoute = false;
 	void EndRemoteRoute(bool bBreached);
