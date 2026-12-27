@@ -213,7 +213,7 @@ void UBiometricsComponent::UpdatePulseNoise(float DeltaTime)
 
 bool UBiometricsComponent::CanPlayerMove() const
 {
-	return !bHasPassedOut && !bIsCalibrating && !bIsHacking && !bIsHiding;
+	return !bHasPassedOut && !bIsCalibrating && !bIsHacking && !bIsHiding && !bIsInterrogated;
 }
 
 bool UBiometricsComponent::CanPlayerSprint() const

@@ -13,6 +13,7 @@
 class UBiometricsComponent;
 class UTacticalComponent;
 class UCNCompanionSubsystem;
+class UCNInterrogationSubsystem;
 
 /**
  * Thin C++ bridge for the player HUD (WBP_BiometricsHUD).
@@ -71,6 +72,9 @@ protected:
 	/** Optional (S1): only bound if the player pawn has a CNSuspicionComponent. */
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
 	TObjectPtr<UCNSuspicionComponent> PlayerSuspicion = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "HUD|References")
+	TObjectPtr<UCNInterrogationSubsystem> InterrogationSubsystem = nullptr;
 
 	/** How often (seconds) to retry binding while the pawn/components are not available yet. */
 	UPROPERTY(EditDefaultsOnly, Category = "HUD|Binding", meta = (ClampMin = "0.05"))
@@ -155,6 +159,14 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Watched Changed"))
 	void BP_OnWatchedChanged(bool bWatched);
 
+	/**
+	 * An Enforcer asks a question (S3): every frame while it waits, once with bIsActive = false at the end, and once
+	 * after binding. Answers: with bIsActive always three texts for the keys 1-3, an empty one means no such answer.
+	 * TimeFraction runs from 1 to 0. BPM at MaxBPM or above fails even the right answer.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events", meta = (DisplayName = "On Interrogation Updated"))
+	void BP_OnInterrogationUpdated(bool bIsActive, const FText& Question, const TArray<FText>& Answers, float TimeFraction, float MaxBPM, bool bShowCodexHint);
+
 private:
 	FTimerHandle BindRetryTimer;
 
@@ -164,6 +176,7 @@ private:
 	void TryBindToCompanionSubsystem();
 	void TryBindToDialogueSubsystem();
 	void TryBindToCheckpointSubsystem();
+	void TryBindToInterrogationSubsystem();
 	void UnbindAll();
 
 	// Delegate handlers (UFUNCTION so AddDynamic can bind them). They only forward to the BP events.
@@ -208,4 +221,7 @@ private:
 
 	UFUNCTION()
 	void HandleWatchedChanged(bool bWatched);
+
+	UFUNCTION()
+	void HandleInterrogationUpdated(bool bIsActive, FText Question, const TArray<FText>& Answers, float TimeFraction, float MaxBPM, bool bShowCodexHint);
 };

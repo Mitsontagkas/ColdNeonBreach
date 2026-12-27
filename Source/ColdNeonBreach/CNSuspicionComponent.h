@@ -172,6 +172,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Suspicion")
 	void SetSuspicion(float NewSuspicion);
 
+	/** S3: no gain, no decay and no Alert while an Enforcer asks questions. SetSuspicion still works. */
+	void SetFrozen(bool bNewFrozen);
+
+	/** S3: no decay for this long. Repeated while an Enforcer walks up to the player. */
+	void HoldDecay(float Seconds) { DecayHoldLeft = FMath::Max(DecayHoldLeft, Seconds); }
+
 	// Called by AStateAIController (Enforcers) when they start / stop seeing you inside Watched.
 	void AddWatcher(AStateAIController* Watcher);
 	void RemoveWatcher(AStateAIController* Watcher);
@@ -187,6 +193,8 @@ private:
 	bool bWatched = false;
 	bool bGazeDown = false;
 	float TimeSinceGain = 0.0f;
+	bool bFrozen = false;
+	float DecayHoldLeft = 0.0f;
 	float LastBroadcastSuspicion = -1.0f;
 	int32 LastAmmo = INDEX_NONE;
 

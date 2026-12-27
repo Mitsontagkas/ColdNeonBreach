@@ -392,7 +392,7 @@ void AStateAIController::BroadcastAlertToAllies(AActor* SpottedPlayer, const FVe
 
 void AStateAIController::ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& TargetLocation)
 {
-	if (IsPawnIncapacitated() || TargetPlayer != nullptr) return;
+	if (IsPawnIncapacitated() || TargetPlayer != nullptr || bInterrogating) return;
 
 	// An ally's alarm outranks quietly watching a suspect.
 	StopWatchingSuspect(false);
@@ -553,7 +553,8 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 			{
 				if (TargetPlayer != Actor && WatchedSuspicion.IsValid() && WatchedSuspicion->GetOwner() == Actor)
 				{
-					StopWatchingSuspect(true);
+					// S3: somebody walking between them does not end the questions.
+					if (!bInterrogating) StopWatchingSuspect(true);
 				}
 				else if (TargetPlayer == Actor)
 				{

@@ -58,6 +58,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|States")
 	bool bIsHacking = false;
+
+	/** S3: an Enforcer is asking questions. No movement, but breathing still works. Set by UCNInterrogationSubsystem. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Biometrics|States")
+	bool bIsInterrogated = false;
+
 	// Cheat Code: ιμμορταλ
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|DebugCheats")
 	bool bGodMode = false;
