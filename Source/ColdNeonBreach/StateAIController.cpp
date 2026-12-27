@@ -81,7 +81,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			AttackInterval = 1.5f;
 			ArrestRange = 150.0f;      // GDD: Enforcers arrest, they do not kill
 			bAttackTerminates = false;
-			ApplySightMetrics(1500.0f, 50.0f);  // 100 degrees in total, between GDD 4.2 (70) and the old 140 [TUNE]
+			ApplySightMetrics(1500.0f, 70.0f);  // 140 degrees in total, twice GDD 4.2: kept after the Gate 1 run [TUNE]
 		}
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
