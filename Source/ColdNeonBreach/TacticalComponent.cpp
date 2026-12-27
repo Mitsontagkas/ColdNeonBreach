@@ -4,6 +4,7 @@
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
 #include "CNExtractionPoint.h"
+#include "CNInterrogationSubsystem.h"
 #include "HackableInterface.h"
 #include "EMPDecoy.h"
 #include "Perception/AISense_Hearing.h"
@@ -65,12 +66,25 @@ void UTacticalComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 
 	// SetAiming() only blocks *entering* ADS. If the player starts hiding/hacking while
 	// already holding aim, drop out of ADS here so OnAimStateChanged (camera/anim) stays in sync.
-	if (bIsAiming && BiometricsComp && (BiometricsComp->bIsHiding || BiometricsComp->bIsHacking))
+	if (bIsAiming && BiometricsComp && (BiometricsComp->bIsHiding || BiometricsComp->bIsHacking || BiometricsComp->bIsInterrogated))
 	{
 		SetAiming(false);
 	}
 
-	PerformInteractionTrace();
+	if (BiometricsComp && BiometricsComp->bIsInterrogated)
+	{
+		// The camera is on the Enforcer's face: nothing to interact with, and no old prompt on the HUD.
+		if (FocusedActor)
+		{
+			FocusedActor = nullptr;
+			LastPromptText = FText::GetEmpty();
+			OnInteractionPromptChanged.Broadcast(false, LastPromptText);
+		}
+	}
+	else
+	{
+		PerformInteractionTrace();
+	}
 
 	if (BiometricsComp && BiometricsComp->bIsHacking)
 	{
@@ -139,7 +153,7 @@ void UTacticalComponent::SetActiveHidingSpot(AActor* NewHidingSpot)
 
 void UTacticalComponent::TryInteract()
 {
-	if (BiometricsComp && BiometricsComp->bHasPassedOut) return;
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsInterrogated)) return;
 
 	// Normally releasing the key already stopped it. A second press also does, if StopInteract is not wired.
 	if (ActiveExtraction.IsValid())
@@ -223,6 +237,16 @@ void UTacticalComponent::StopHacking()
 
 void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 {
+	// S3: the same keys answer an Enforcer's question.
+	if (BiometricsComp && BiometricsComp->bIsInterrogated)
+	{
+		if (UCNInterrogationSubsystem* Interrogation = UCNInterrogationSubsystem::Get(this))
+		{
+			Interrogation->SubmitAnswer(InputDigit);
+		}
+		return;
+	}
+
 	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
 
 	const TArray<int32>& Seq = ActiveProtocolData.CodeSequence;
@@ -337,7 +361,7 @@ void UTacticalComponent::AddEMPChip(int32 Amount)
 
 void UTacticalComponent::ThrowEMP()
 {
-	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding))
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding || BiometricsComp->bIsInterrogated))
 	{
 		return;
 	}
@@ -368,7 +392,7 @@ void UTacticalComponent::ThrowEMP()
 
 void UTacticalComponent::SetAiming(bool bNewAiming)
 {
-	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsHiding || BiometricsComp->bIsHacking))
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsHiding || BiometricsComp->bIsHacking || BiometricsComp->bIsInterrogated))
 	{
 		bNewAiming = false;
 	}
@@ -382,7 +406,7 @@ void UTacticalComponent::SetAiming(bool bNewAiming)
 
 void UTacticalComponent::ReloadWeapon()
 {
-	if (IsCurrentlyHacking() || (BiometricsComp && BiometricsComp->bHasPassedOut)) return;
+	if (IsCurrentlyHacking() || (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsInterrogated))) return;
 
 	CurrentAmmo = MaxAmmo;
 	OnAmmoChanged.Broadcast(CurrentAmmo, MaxAmmo);
@@ -393,7 +417,7 @@ void UTacticalComponent::ReloadWeapon()
 
 void UTacticalComponent::FireWeapon()
 {
-	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding))
+	if (BiometricsComp && (BiometricsComp->bHasPassedOut || BiometricsComp->bIsCalibrating || BiometricsComp->bIsHacking || BiometricsComp->bIsHiding || BiometricsComp->bIsInterrogated))
 	{
 		return;
 	}

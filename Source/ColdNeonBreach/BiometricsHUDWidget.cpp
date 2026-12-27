@@ -6,6 +6,7 @@
 #include "TacticalComponent.h"
 #include "CNCompanionSubsystem.h"
 #include "CNDialogueSubsystem.h"
+#include "CNInterrogationSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
@@ -51,6 +52,7 @@ void UBiometricsHUDWidget::TryBind()
 	TryBindToCompanionSubsystem();
 	TryBindToDialogueSubsystem();
 	TryBindToCheckpointSubsystem();
+	TryBindToInterrogationSubsystem();
 
 	if (IsFullyBound())
 	{
@@ -169,6 +171,20 @@ void UBiometricsHUDWidget::TryBindToCheckpointSubsystem()
 	}
 }
 
+void UBiometricsHUDWidget::TryBindToInterrogationSubsystem()
+{
+	if (InterrogationSubsystem) return;
+
+	InterrogationSubsystem = UCNInterrogationSubsystem::Get(this);
+	if (InterrogationSubsystem)
+	{
+		InterrogationSubsystem->OnInterrogationUpdated.AddUniqueDynamic(this, &UBiometricsHUDWidget::HandleInterrogationUpdated);
+
+		// Push the idle state so the Blueprint can hide its panel.
+		HandleInterrogationUpdated(false, FText::GetEmpty(), TArray<FText>(), 0.0f, 0.0f, false);
+	}
+}
+
 void UBiometricsHUDWidget::UnbindAll()
 {
 	if (IsValid(PlayerBiometrics))
@@ -219,6 +235,12 @@ void UBiometricsHUDWidget::UnbindAll()
 		CheckpointSubsystem->OnFailStateTriggered.RemoveDynamic(this, &UBiometricsHUDWidget::HandleFailState);
 	}
 	CheckpointSubsystem = nullptr;
+
+	if (IsValid(InterrogationSubsystem))
+	{
+		InterrogationSubsystem->OnInterrogationUpdated.RemoveDynamic(this, &UBiometricsHUDWidget::HandleInterrogationUpdated);
+	}
+	InterrogationSubsystem = nullptr;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -250,6 +272,11 @@ void UBiometricsHUDWidget::HandleSuspicionChanged(float Suspicion, ECNSuspicionL
 void UBiometricsHUDWidget::HandleWatchedChanged(bool bWatched)
 {
 	BP_OnWatchedChanged(bWatched);
+}
+
+void UBiometricsHUDWidget::HandleInterrogationUpdated(bool bIsActive, FText Question, const TArray<FText>& Answers, float TimeFraction, float MaxBPM, bool bShowCodexHint)
+{
+	BP_OnInterrogationUpdated(bIsActive, Question, Answers, TimeFraction, MaxBPM, bShowCodexHint);
 }
 
 void UBiometricsHUDWidget::HandleInteractionPromptChanged(bool bCanInteract, FText PromptText)

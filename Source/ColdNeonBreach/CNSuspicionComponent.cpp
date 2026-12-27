@@ -134,7 +134,7 @@ int32 UCNSuspicionComponent::GetWatcherCount() const
 
 void UCNSuspicionComponent::AddSuspicion(float Amount)
 {
-	if (FMath::IsNearlyZero(Amount)) return;
+	if (bFrozen || FMath::IsNearlyZero(Amount)) return;
 	if (Amount > 0.0f) TimeSinceGain = 0.0f;
 	ApplySuspicion(Suspicion + Amount);
 }
@@ -143,6 +143,12 @@ void UCNSuspicionComponent::SetSuspicion(float NewSuspicion)
 {
 	TimeSinceGain = 0.0f;
 	ApplySuspicion(NewSuspicion, true);
+}
+
+void UCNSuspicionComponent::SetFrozen(bool bNewFrozen)
+{
+	bFrozen = bNewFrozen;
+	TimeSinceGain = 0.0f;
 }
 
 void UCNSuspicionComponent::AddWatcher(AStateAIController* Watcher)
@@ -176,7 +182,10 @@ void UCNSuspicionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
 	PruneWatchers();
+	if (bFrozen) return;
+
 	UpdateWatchedState();
+	DecayHoldLeft = FMath::Max(0.0f, DecayHoldLeft - DeltaTime);
 
 	const UBiometricsComponent* Bio = GetOwner()->FindComponentByClass<UBiometricsComponent>();
 	const bool bOutOfPlay = Bio && Bio->bHasPassedOut;
@@ -216,7 +225,7 @@ void UCNSuspicionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 		// The meter stays full while an Enforcer is still chasing you.
 		const bool bHoldAlert = (Level == ECNSuspicionLevel::Alert) && IsAnyoneChasingOwner();
-		if (!bHoldAlert && TimeSinceGain >= DecayDelay && Suspicion > 0.0f)
+		if (!bHoldAlert && DecayHoldLeft <= 0.0f && TimeSinceGain >= DecayDelay && Suspicion > 0.0f)
 		{
 			const float Rate = DecayPerSecond * (bGazeDown ? GazeDownDecayMultiplier : 1.0f);
 			ApplySuspicion(Suspicion - Rate * DeltaTime);

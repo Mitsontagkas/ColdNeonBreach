@@ -103,6 +103,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bSuspectAttention = false;
 
+	/** S3: asking the player questions. Nothing seen or heard pulls the Enforcer away. Set by UCNInterrogationSubsystem. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
+	bool bInterrogating = false;
+
 	/** S2: BT_Patrol is running and owns the pawn's movement. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bPatrolTreeActive = false;
