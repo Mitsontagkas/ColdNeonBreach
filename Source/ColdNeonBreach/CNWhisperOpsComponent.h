@@ -225,6 +225,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Whisper")
 	void AddTrace(float Amount);
 
+	/** Trace does not decay below this. ReduceTrace lowers it too. */
+	UFUNCTION(BlueprintPure, Category = "Whisper")
+	float GetTraceFloor() const { return TraceFloor; }
+
+	void SetTraceFloor(float NewFloor) { TraceFloor = FMath::Clamp(NewFloor, 0.0f, 99.0f); }
+
+	/** S10: Kaelen's prints on a terminal of this zone, set by ACNPrintWipe. 0 = wiped. */
+	void SetPendingPrints(float TraceAmount) { PendingPrints = FMath::Max(0.0f, TraceAmount); }
+
+	/** S10: at the next checkpoint the prints become Trace and raise the floor. Returns the amount, 0 = no prints. */
+	float ApplyPendingPrints();
+
 	UFUNCTION(BlueprintPure, Category = "Whisper")
 	bool IsEnemyPinged(const AActor* Enemy) const;
 
@@ -272,6 +284,7 @@ private:
 
 	void SetLinkState(ECNWhisperLinkState NewState);
 	void SetTrace(float NewTrace);
+	void DecayTrace(float DeltaTime);
 	void StartReverseHack();
 	void StartBlackout();
 	void EndBlackout();
@@ -297,6 +310,8 @@ private:
 
 	ECNWhisperLinkState LinkState = ECNWhisperLinkState::Offline;
 	float Trace = 0.0f;
+	float TraceFloor = 0.0f;
+	float PendingPrints = 0.0f;
 	int32 LastBroadcastTrace = -1;
 	/** Seconds left in the reverse hack or blackout. */
 	float StateTimer = 0.0f;

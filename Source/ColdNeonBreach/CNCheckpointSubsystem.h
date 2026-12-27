@@ -37,6 +37,10 @@ struct FCNCheckpointSnapshot
 	/** Whisper Trace (0-100). */
 	UPROPERTY(BlueprintReadOnly, Category = "Checkpoint")
 	float Trace = -1.0f;
+
+	/** Trace does not decay below this (prints left in the previous zone). */
+	UPROPERTY(BlueprintReadOnly, Category = "Checkpoint")
+	float TraceFloor = 0.0f;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnCNFailStateSignature, ECNFailState, Cause, FText, Title, FText, Subtitle, int32, FailCount);
@@ -151,6 +155,8 @@ private:
 	FTransform CurrentTransform = FTransform::Identity;
 	TArray<FString> CurrentLevels;
 	FCNCheckpointSnapshot CurrentSnapshot;
+	/** Trace at the last fail since this checkpoint. A respawn keeps it, so dying never lowers the Trace. */
+	float FailTrace = -1.0f;
 	float ExtractionProgress = 0.0f;
 
 	ECNFailState ActiveFail = ECNFailState::None;
