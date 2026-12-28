@@ -8,12 +8,15 @@
 #include "CNMessageSubsystem.h"
 #include "CNSuspicionComponent.h"
 #include "ColdNeonBreach.h"
+#include "Components/AudioComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISense_Sight.h"
+#include "Sound/SoundBase.h"
 #include "StateAIController.h"
 #include "TacticalComponent.h"
 
@@ -23,6 +26,10 @@ namespace CNInterrogationUtil
 {
 	constexpr float InputLockSeconds = 0.5f;
 	constexpr float ThawSeconds = 2.0f;
+
+	/** The Enforcer waits this long after the voice, and never longer than the maximum for the voice itself. */
+	constexpr float PauseAfterVoice = 0.3f;
+	constexpr float MaxVoiceSeconds = 6.0f;
 
 	constexpr float BlendInSeconds = 0.5f;
 	constexpr float BlendOutSeconds = 0.4f;
@@ -94,6 +101,7 @@ bool UCNInterrogationSubsystem::StartInterrogation(UCNInterrogatorComponent* InI
 	SuspectBio = InSuspect->FindComponentByClass<UBiometricsComponent>();
 	SuspectSuspicion = UCNSuspicionComponent::FindOn(InSuspect);
 	bActive = true;
+	SpokenAnswer = 0;
 	ThawLeft = 0.0f;
 
 	// Set before StopMovement, which can fire OnMoveCompleted at once.
@@ -129,16 +137,19 @@ void UCNInterrogationSubsystem::AskQuestion(int32 Index)
 	struct FShownAnswer
 	{
 		FText Text;
+		USoundBase* Voice = nullptr;
 		bool bCorrect = false;
 	};
 	TArray<FShownAnswer> Shown;
 	const FText* RowAnswers[] = { &Row.Answer1, &Row.Answer2, &Row.Answer3 };
+	USoundBase* const RowVoices[] = { Row.Voice1.Get(), Row.Voice2.Get(), Row.Voice3.Get() };
 	const int32 CorrectNumber = FMath::Clamp(Row.CorrectAnswer, 1, 3);
 	for (int32 i = 0; i < 3; ++i)
 	{
 		if (RowAnswers[i]->IsEmpty()) continue;
 		FShownAnswer& Entry = Shown.AddDefaulted_GetRef();
 		Entry.Text = *RowAnswers[i];
+		Entry.Voice = RowVoices[i];
 		Entry.bCorrect = (i + 1 == CorrectNumber);
 	}
 	for (int32 i = Shown.Num() - 1; i > 0; --i)
@@ -147,11 +158,13 @@ void UCNInterrogationSubsystem::AskQuestion(int32 Index)
 	}
 
 	ShownAnswers.Reset();
+	ShownVoices.Reset();
 	ShownCorrect = 0;
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const bool bExists = Shown.IsValidIndex(i);
 		ShownAnswers.Add(bExists ? Shown[i].Text : FText::GetEmpty());
+		ShownVoices.Add(bExists ? Shown[i].Voice : nullptr);
 		if (bExists && Shown[i].bCorrect) ShownCorrect = i + 1;
 	}
 	if (ShownCorrect == 0)
@@ -202,6 +215,18 @@ void UCNInterrogationSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	if (SpokenAnswer > 0)
+	{
+		SpeakTimeLeft -= DeltaTime;
+		if (SpeakTimeLeft <= 0.0f)
+		{
+			const int32 Answer = SpokenAnswer;
+			SpokenAnswer = 0;
+			ResolveAnswer(Answer, SpokenBPM);
+		}
+		return;
+	}
+
 	InputLockLeft = FMath::Max(0.0f, InputLockLeft - DeltaTime);
 	TimeLeft -= DeltaTime;
 	if (TimeLeft <= 0.0f)
@@ -214,12 +239,37 @@ void UCNInterrogationSubsystem::Tick(float DeltaTime)
 
 void UCNInterrogationSubsystem::SubmitAnswer(int32 AnswerNumber)
 {
-	if (!bActive || InputLockLeft > 0.0f || !Interrogator.IsValid() || !InterrogatorAI.IsValid() || !SuspectBio.IsValid()) return;
+	if (!bActive || SpokenAnswer > 0 || InputLockLeft > 0.0f || !Interrogator.IsValid() || !InterrogatorAI.IsValid() || !SuspectBio.IsValid()) return;
 	if (!ShownAnswers.IsValidIndex(AnswerNumber - 1) || ShownAnswers[AnswerNumber - 1].IsEmpty()) return;
 
 	const float BPM = SuspectBio->CurrentBPM;
 	UE_LOG(LogCNAI, Log, TEXT("Interrogation: answer %d (right one %d) at %.0f BPM, limit %.0f"), AnswerNumber, ShownCorrect, BPM, Interrogator->MaxBPM);
 
+	if (USoundBase* Voice = ShownVoices[AnswerNumber - 1])
+	{
+		SpeakAnswer(AnswerNumber, BPM, Voice);
+	}
+	else
+	{
+		ResolveAnswer(AnswerNumber, BPM);
+	}
+}
+
+void UCNInterrogationSubsystem::SpeakAnswer(int32 AnswerNumber, float BPM, USoundBase* Voice)
+{
+	SpokenAnswer = AnswerNumber;
+	SpokenBPM = BPM;
+	// A looping sound reports a huge duration.
+	SpeakTimeLeft = FMath::Clamp(Voice->GetDuration(), 0.0f, CNInterrogationUtil::MaxVoiceSeconds) + CNInterrogationUtil::PauseAfterVoice;
+	AnswerVoice = UGameplayStatics::SpawnSound2D(this, Voice);
+
+	// The question panel goes away, the spoken line stays as a subtitle.
+	OnInterrogationUpdated.Broadcast(false, FText::GetEmpty(), TArray<FText>(), 0.0f, 0.0f, false);
+	UCNMessageSubsystem::SendHUD(this, ShownAnswers[AnswerNumber - 1], ECNMessageSeverity::Info, SpeakTimeLeft);
+}
+
+void UCNInterrogationSubsystem::ResolveAnswer(int32 AnswerNumber, float BPM)
+{
 	if (AnswerNumber != ShownCorrect)
 	{
 		Arrest(LOCTEXT("WrongAnswer", "WRONG ANSWER. YOU ARE UNDER ARREST"), TEXT("wrong answer"));
@@ -288,6 +338,11 @@ void UCNInterrogationSubsystem::Arrest(const FText& HUDReason, const TCHAR* LogR
 void UCNInterrogationSubsystem::EndInterrogation(bool bRestoreCamera)
 {
 	bActive = false;
+	SpokenAnswer = 0;
+
+	// Still playing only when the conversation is cut short.
+	if (UAudioComponent* Voice = AnswerVoice.Get()) Voice->Stop();
+	AnswerVoice.Reset();
 
 	if (AStateAIController* AI = InterrogatorAI.Get()) AI->bInterrogating = false;
 	if (SuspectBio.IsValid()) SuspectBio->bIsInterrogated = false;
