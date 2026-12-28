@@ -8,6 +8,7 @@
 #include "CNInterrogatorComponent.generated.h"
 
 class AStateAIController;
+class USoundBase;
 
 /** One question of DT_Interrogation. Three separate answers, so the CSV stays readable. */
 USTRUCT(BlueprintType)
@@ -31,6 +32,16 @@ struct COLDNEONBREACH_API FCNInterrogationRow : public FTableRowBase
 	/** Number of the right answer: 1, 2 or 3. The player sees the answers in a random order. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interrogation", meta = (ClampMin = "1", ClampMax = "3"))
 	int32 CorrectAnswer = 1;
+
+	/** The player's voice for Answer1. The Enforcer reacts once it ends. Leave it empty for a silent answer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interrogation")
+	TObjectPtr<USoundBase> Voice1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interrogation")
+	TObjectPtr<USoundBase> Voice2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interrogation")
+	TObjectPtr<USoundBase> Voice3;
 };
 
 /**
