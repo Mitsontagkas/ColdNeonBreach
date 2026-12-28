@@ -27,6 +27,9 @@ namespace CNCheckpointUtil
 	constexpr float SpawnWaitInterval = 0.1f;
 	constexpr float SpawnWaitTimeout = 10.0f;
 
+	/** Highest Trace after a respawn. */
+	constexpr float MaxRespawnTrace = 90.0f;
+
 	const TCHAR* FailStateName(ECNFailState Cause)
 	{
 		switch (Cause)
@@ -198,6 +201,8 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 
 	// Snapshot what the player carries right now.
 	CurrentSnapshot = FCNCheckpointSnapshot();
+	FailTrace = -1.0f;
+	float PrintTrace = 0.0f;
 	if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, 0))
 	{
 		if (const UTacticalComponent* Tactical = Pawn->FindComponentByClass<UTacticalComponent>())
@@ -205,9 +210,12 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 			CurrentSnapshot.Ammo = Tactical->CurrentAmmo;
 			CurrentSnapshot.EMPChips = Tactical->EMPChips;
 		}
-		if (const UCNWhisperOpsComponent* Ops = Pawn->FindComponentByClass<UCNWhisperOpsComponent>())
+		if (UCNWhisperOpsComponent* Ops = Pawn->FindComponentByClass<UCNWhisperOpsComponent>())
 		{
+			// S10: before the snapshot, so a respawn here keeps the prints.
+			PrintTrace = Ops->ApplyPendingPrints();
 			CurrentSnapshot.Trace = Ops->GetTrace();
+			CurrentSnapshot.TraceFloor = Ops->GetTraceFloor();
 		}
 	}
 
@@ -226,6 +234,14 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 		UCNMessageSubsystem::SendHUD(Checkpoint, LOCTEXT("CheckpointReached", "CHECKPOINT"), ECNMessageSeverity::Success, 2.0f);
 	}
 
+	if (PrintTrace > 0.0f)
+	{
+		// After the checkpoint message, so this one stays on the HUD.
+		UCNMessageSubsystem::SendHUD(Checkpoint,
+			FText::Format(LOCTEXT("PrintsFound", "THEY FOUND YOUR PRINTS: TRACE +{0}. CUT IT AT A JUNCTION BOX"), FMath::RoundToInt(PrintTrace)),
+			ECNMessageSeverity::Warning, 5.0f);
+	}
+
 	OnCheckpointActivated.Broadcast(CurrentId);
 	return true;
 }
@@ -238,6 +254,7 @@ void UCNCheckpointSubsystem::ClearCheckpoint()
 	CurrentTransform = FTransform::Identity;
 	CurrentLevels.Reset();
 	CurrentSnapshot = FCNCheckpointSnapshot();
+	FailTrace = -1.0f;
 	ExtractionProgress = 0.0f;
 	FailCounts.Reset();
 }
@@ -289,6 +306,11 @@ bool UCNCheckpointSubsystem::TriggerFail(ECNFailState Cause, AActor* FailInstiga
 
 	ActiveFail = Cause;
 	const int32 Count = ++FailCounts.FindOrAdd(MakeFailKey(CurrentId, Cause));
+
+	if (const UCNWhisperOpsComponent* Ops = PlayerPawn ? PlayerPawn->FindComponentByClass<UCNWhisperOpsComponent>() : nullptr)
+	{
+		FailTrace = Ops->GetTrace();
+	}
 
 	// Out of play: every system already stops on bHasPassedOut (input, hacking, AI targeting).
 	if (Bio)
@@ -462,10 +484,11 @@ void UCNCheckpointSubsystem::ApplySnapshot(APawn* Pawn) const
 
 	if (UCNWhisperOpsComponent* Ops = Pawn->FindComponentByClass<UCNWhisperOpsComponent>())
 	{
-		if (CurrentSnapshot.Trace >= 0.0f)
+		const float RespawnTrace = FMath::Max(CurrentSnapshot.Trace, FailTrace);
+		if (RespawnTrace >= 0.0f)
 		{
-			// Below 100 so a respawn never starts a reverse hack by itself.
-			const float Delta = FMath::Min(CurrentSnapshot.Trace, 99.0f) - Ops->GetTrace();
+			// Below 100, so a respawn does not start a reverse hack at once.
+			const float Delta = FMath::Min(RespawnTrace, CNCheckpointUtil::MaxRespawnTrace) - Ops->GetTrace();
 			if (Delta > 0.0f)
 			{
 				Ops->AddTrace(Delta);
@@ -475,6 +498,9 @@ void UCNCheckpointSubsystem::ApplySnapshot(APawn* Pawn) const
 				Ops->ReduceTrace(-Delta);
 			}
 		}
+
+		// Last, because ReduceTrace lowers the floor too.
+		Ops->SetTraceFloor(CurrentSnapshot.TraceFloor);
 	}
 }
 

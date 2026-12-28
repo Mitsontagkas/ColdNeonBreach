@@ -297,7 +297,7 @@ void UCNWhisperOpsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		{
 			SetLinkState(ECNWhisperLinkState::Online);
 		}
-		SetTrace(Trace - TraceDecayPerSecond * DeltaTime);
+		DecayTrace(DeltaTime);
 		break;
 
 	case ECNWhisperLinkState::Online:
@@ -311,7 +311,7 @@ void UCNWhisperOpsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		}
 		else
 		{
-			SetTrace(Trace - TraceDecayPerSecond * DeltaTime);
+			DecayTrace(DeltaTime);
 		}
 		break;
 
@@ -376,6 +376,25 @@ void UCNWhisperOpsComponent::SetTrace(float NewTrace)
 	}
 }
 
+void UCNWhisperOpsComponent::DecayTrace(float DeltaTime)
+{
+	// Already under the floor (debug command, end of a blackout): stay there, do not climb.
+	const float Lowest = FMath::Min(Trace, TraceFloor);
+	SetTrace(FMath::Max(Lowest, Trace - TraceDecayPerSecond * DeltaTime));
+}
+
+float UCNWhisperOpsComponent::ApplyPendingPrints()
+{
+	const float Amount = PendingPrints;
+	PendingPrints = 0.0f;
+	if (Amount <= 0.0f) return 0.0f;
+
+	SetTraceFloor(TraceFloor + Amount);
+	AddTrace(Amount);
+	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: prints left behind, Trace +%.0f -> %.0f, floor %.0f"), Amount, Trace, TraceFloor);
+	return Amount;
+}
+
 void UCNWhisperOpsComponent::AddTrace(float Amount)
 {
 	if (Amount <= 0.0f) return;
@@ -393,6 +412,7 @@ void UCNWhisperOpsComponent::ReduceTrace(float Amount)
 	if (Amount <= 0.0f) return;
 	if (LinkState == ECNWhisperLinkState::ReverseHack || LinkState == ECNWhisperLinkState::Blackout) return;
 
+	SetTraceFloor(TraceFloor - Amount);
 	SetTrace(Trace - Amount);
 	Push(TEXT("trace_down"), FString::Printf(TEXT("%d"), FMath::RoundToInt(Amount)));
 	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: Kaelen lowered Trace by %.0f -> %.0f"), Amount, Trace);
@@ -878,8 +898,8 @@ void UCNWhisperOpsComponent::DebugResetCooldowns()
 
 FString UCNWhisperOpsComponent::DebugDescribe() const
 {
-	FString Out = FString::Printf(TEXT("WhisperOps: link %s, Trace %.1f, phone %s\n"),
-		CNWhisper::LinkStateCode(LinkState), Trace, IsPhoneLinked() ? TEXT("linked") : TEXT("none"));
+	FString Out = FString::Printf(TEXT("WhisperOps: link %s, Trace %.1f (floor %.0f), phone %s\n"),
+		CNWhisper::LinkStateCode(LinkState), Trace, TraceFloor, IsPhoneLinked() ? TEXT("linked") : TEXT("none"));
 	Out += FString::Printf(TEXT("  Solo mode (CN.Whisper.AI): %s, AI %s\n"),
 		IsAIWhisperEnabled() ? TEXT("on") : TEXT("off"), IsAIWhisperActive() ? TEXT("acting") : TEXT("idle"));
 	for (const FName& Name : GetPhoneAbilities())
