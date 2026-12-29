@@ -34,7 +34,7 @@ TARGET_LEVEL = "L_S4_ZoneB"
 # World position of the local origin. It puts the service vent V exactly on the C0 mouth (world -1595, 150, -800).
 ORIGIN = (-11095.0, -5750.0, -800.0)
 
-CLOSE_ZONE_A = True  # plate at the top of the entry stairs, until Zone A exists
+CLOSE_ZONE_A = False  # True puts a plate at the top of the entry stairs, to test Zone B without Zone A
 CLOSE_TUNNEL = True  # plate on the T entrance, until the scanner door exists. Set to False to walk the tunnel
 
 # Build order. A wall shared by two spaces belongs to the first area listed here.
