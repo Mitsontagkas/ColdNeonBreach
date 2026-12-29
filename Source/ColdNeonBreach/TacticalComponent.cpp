@@ -4,6 +4,7 @@
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
 #include "CNExtractionPoint.h"
+#include "CNIdentifyComponent.h"
 #include "CNInterrogationSubsystem.h"
 #include "HackableInterface.h"
 #include "EMPDecoy.h"
@@ -237,7 +238,7 @@ void UTacticalComponent::StopHacking()
 
 void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 {
-	// S3: the same keys answer an Enforcer's question.
+	// The same keys answer an Enforcer's question (S3) and the prompts of a locked terminal (S8).
 	if (BiometricsComp && BiometricsComp->bIsInterrogated)
 	{
 		if (UCNInterrogationSubsystem* Interrogation = UCNInterrogationSubsystem::Get(this))
@@ -280,8 +281,15 @@ void UTacticalComponent::CompleteActiveHack()
 
 	// Terminal first: StopHacking broadcasts the end of the hack, and the listeners read bIsHacked
 	// to tell a breach from an abort (Whisper's line, the phone's result).
-	ActiveTerminal->CompleteTerminalHack();
+	ATerminal* Terminal = ActiveTerminal;
+	Terminal->CompleteTerminalHack();
 	StopHacking();
+
+	// S8: the Data-Hub terminal does not let go yet.
+	if (UCNIdentifyComponent* Identify = Terminal->FindComponentByClass<UCNIdentifyComponent>())
+	{
+		Identify->StartIdentify(Cast<APawn>(GetOwner()));
+	}
 }
 
 void UTacticalComponent::ApplyHackError(const FText& HUDMessage, FName NoiseTag)

@@ -5,6 +5,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNIdentifyComponent.h"
 #include "CNMessageSubsystem.h"
 #include "CNSuspicionComponent.h"
 #include "ColdNeonBreach.h"
@@ -73,7 +74,7 @@ TStatId UCNInterrogationSubsystem::GetStatId() const
 
 bool UCNInterrogationSubsystem::CanStart(const APawn* InSuspect) const
 {
-	if (bActive || !InSuspect || GetWorld()->GetTimeSeconds() < NextAllowedTime) return false;
+	if (bActive || ActiveIdentify.IsValid() || !InSuspect || GetWorld()->GetTimeSeconds() < NextAllowedTime) return false;
 
 	const UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(InSuspect);
 	if (!Suspicion || Suspicion->IsAlerted() || !Suspicion->IsWatched()) return false;
@@ -133,44 +134,7 @@ void UCNInterrogationSubsystem::AskQuestion(int32 Index)
 	QuestionIndex = Index;
 	const FCNInterrogationRow& Row = Rows[Index];
 
-	// Shuffled, so the key is not worth remembering after a retry.
-	struct FShownAnswer
-	{
-		FText Text;
-		USoundBase* Voice = nullptr;
-		bool bCorrect = false;
-	};
-	TArray<FShownAnswer> Shown;
-	const FText* RowAnswers[] = { &Row.Answer1, &Row.Answer2, &Row.Answer3 };
-	USoundBase* const RowVoices[] = { Row.Voice1.Get(), Row.Voice2.Get(), Row.Voice3.Get() };
-	const int32 CorrectNumber = FMath::Clamp(Row.CorrectAnswer, 1, 3);
-	for (int32 i = 0; i < 3; ++i)
-	{
-		if (RowAnswers[i]->IsEmpty()) continue;
-		FShownAnswer& Entry = Shown.AddDefaulted_GetRef();
-		Entry.Text = *RowAnswers[i];
-		Entry.Voice = RowVoices[i];
-		Entry.bCorrect = (i + 1 == CorrectNumber);
-	}
-	for (int32 i = Shown.Num() - 1; i > 0; --i)
-	{
-		Shown.Swap(i, FMath::RandRange(0, i));
-	}
-
-	ShownAnswers.Reset();
-	ShownVoices.Reset();
-	ShownCorrect = 0;
-	for (int32 i = 0; i < 3; ++i)
-	{
-		const bool bExists = Shown.IsValidIndex(i);
-		ShownAnswers.Add(bExists ? Shown[i].Text : FText::GetEmpty());
-		ShownVoices.Add(bExists ? Shown[i].Voice : nullptr);
-		if (bExists && Shown[i].bCorrect) ShownCorrect = i + 1;
-	}
-	if (ShownCorrect == 0)
-	{
-		UE_LOG(LogCNAI, Warning, TEXT("Interrogation: question '%s' points to an empty answer, nobody can pass it"), *Row.Question.ToString());
-	}
+	Row.GetShuffledAnswers(ShownAnswers, ShownVoices, ShownCorrect);
 
 	TimeLeft = Interrogator->AnswerSeconds;
 	InputLockLeft = CNInterrogationUtil::InputLockSeconds;
@@ -237,8 +201,19 @@ void UCNInterrogationSubsystem::Tick(float DeltaTime)
 	BroadcastQuestion();
 }
 
+void UCNInterrogationSubsystem::SetActiveIdentify(UCNIdentifyComponent* InIdentify)
+{
+	ActiveIdentify = InIdentify;
+}
+
 void UCNInterrogationSubsystem::SubmitAnswer(int32 AnswerNumber)
 {
+	if (UCNIdentifyComponent* Identify = ActiveIdentify.Get())
+	{
+		Identify->SubmitAnswer(AnswerNumber);
+		return;
+	}
+
 	if (!bActive || SpokenAnswer > 0 || InputLockLeft > 0.0f || !Interrogator.IsValid() || !InterrogatorAI.IsValid() || !SuspectBio.IsValid()) return;
 	if (!ShownAnswers.IsValidIndex(AnswerNumber - 1) || ShownAnswers[AnswerNumber - 1].IsEmpty()) return;
 

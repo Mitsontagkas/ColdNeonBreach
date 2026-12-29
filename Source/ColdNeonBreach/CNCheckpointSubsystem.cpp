@@ -202,7 +202,7 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 	// Snapshot what the player carries right now.
 	CurrentSnapshot = FCNCheckpointSnapshot();
 	FailTrace = -1.0f;
-	float PrintTrace = 0.0f;
+	float PendingTrace = 0.0f;
 	if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, 0))
 	{
 		if (const UTacticalComponent* Tactical = Pawn->FindComponentByClass<UTacticalComponent>())
@@ -212,8 +212,8 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 		}
 		if (UCNWhisperOpsComponent* Ops = Pawn->FindComponentByClass<UCNWhisperOpsComponent>())
 		{
-			// S10: before the snapshot, so a respawn here keeps the prints.
-			PrintTrace = Ops->ApplyPendingPrints();
+			// S10, S8: before the snapshot, so a respawn here keeps the prints or the alarm.
+			PendingTrace = Ops->ApplyPendingTrace();
 			CurrentSnapshot.Trace = Ops->GetTrace();
 			CurrentSnapshot.TraceFloor = Ops->GetTraceFloor();
 		}
@@ -234,11 +234,11 @@ bool UCNCheckpointSubsystem::ActivateCheckpoint(ACNCheckpoint* Checkpoint, bool 
 		UCNMessageSubsystem::SendHUD(Checkpoint, LOCTEXT("CheckpointReached", "CHECKPOINT"), ECNMessageSeverity::Success, 2.0f);
 	}
 
-	if (PrintTrace > 0.0f)
+	if (PendingTrace > 0.0f)
 	{
 		// After the checkpoint message, so this one stays on the HUD.
 		UCNMessageSubsystem::SendHUD(Checkpoint,
-			FText::Format(LOCTEXT("PrintsFound", "THEY FOUND YOUR PRINTS: TRACE +{0}. CUT IT AT A JUNCTION BOX"), FMath::RoundToInt(PrintTrace)),
+			FText::Format(LOCTEXT("TrailFound", "THEY ARE ON YOUR TRAIL: TRACE +{0}. CUT IT AT A JUNCTION BOX"), FMath::RoundToInt(PendingTrace)),
 			ECNMessageSeverity::Warning, 5.0f);
 	}
 

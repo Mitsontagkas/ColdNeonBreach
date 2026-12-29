@@ -378,20 +378,29 @@ void UCNWhisperOpsComponent::SetTrace(float NewTrace)
 
 void UCNWhisperOpsComponent::DecayTrace(float DeltaTime)
 {
+	if (TraceHoldLeft > 0.0f)
+	{
+		TraceHoldLeft -= DeltaTime;
+		return;
+	}
+
 	// Already under the floor (debug command, end of a blackout): stay there, do not climb.
 	const float Lowest = FMath::Min(Trace, TraceFloor);
 	SetTrace(FMath::Max(Lowest, Trace - TraceDecayPerSecond * DeltaTime));
 }
 
-float UCNWhisperOpsComponent::ApplyPendingPrints()
+float UCNWhisperOpsComponent::ApplyPendingTrace()
 {
-	const float Amount = PendingPrints;
+	const float Amount = FMath::Max(PendingPrints, PendingAlarmTrace);
+	const bool bAlarm = PendingAlarmTrace > PendingPrints;
 	PendingPrints = 0.0f;
+	PendingAlarmTrace = 0.0f;
 	if (Amount <= 0.0f) return 0.0f;
 
 	SetTraceFloor(TraceFloor + Amount);
 	AddTrace(Amount);
-	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: prints left behind, Trace +%.0f -> %.0f, floor %.0f"), Amount, Trace, TraceFloor);
+	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: %s, Trace +%.0f -> %.0f, floor %.0f"),
+		bAlarm ? TEXT("terminal alarm") : TEXT("prints left behind"), Amount, Trace, TraceFloor);
 	return Amount;
 }
 
