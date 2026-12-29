@@ -199,7 +199,8 @@ bool ACNPatrolDrone::CanSeePlayer(const APawn* Player) const
 	if (!Player || Player->IsHidden()) return false;
 
 	const UBiometricsComponent* Bio = Player->FindComponentByClass<UBiometricsComponent>();
-	if (Bio && (Bio->bIsHiding || Bio->bHasPassedOut)) return false;
+	// S3: a player who is being questioned cannot move away, so the drone leaves him to the Enforcer.
+	if (Bio && (Bio->bIsHiding || Bio->bHasPassedOut || Bio->bIsInterrogated)) return false;
 
 	const FVector Eye = LightPivot->GetComponentLocation();
 	const FVector Forward = LightPivot->GetForwardVector();

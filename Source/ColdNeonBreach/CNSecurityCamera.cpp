@@ -145,7 +145,8 @@ bool ACNSecurityCamera::CanSeePlayer(const APawn* Player) const
 
 	if (const UBiometricsComponent* Bio = Player->FindComponentByClass<UBiometricsComponent>())
 	{
-		if (Bio->bIsHiding) return false;
+		// S3: while an Enforcer questions him he cannot move away, so the camera leaves him to the Enforcer.
+		if (Bio->bIsHiding || Bio->bIsInterrogated) return false;
 	}
 
 	const FVector Eye = Pivot->GetComponentLocation();
