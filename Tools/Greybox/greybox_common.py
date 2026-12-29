@@ -1,4 +1,4 @@
-# Cold Neon: Breach - shared part of the greybox builders (build_zone_b.py, build_zone_c.py).
+# Cold Neon: Breach - shared part of the greybox builders (build_zone_a.py, build_zone_b.py, build_zone_c.py).
 #
 # Do not run this file. The zone scripts hold the numbers, this one turns them into actors.
 
