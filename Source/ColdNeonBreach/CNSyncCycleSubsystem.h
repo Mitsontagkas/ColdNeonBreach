@@ -72,6 +72,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Grid")
 	float GetSecondsToDip() const;
 
+	/** Seconds until the power is back. 0 while it is on, and in a blackout without a time limit. */
+	float GetOutageSecondsLeft() const { return OutageTimeLeft; }
+
 	/** Starts the countdown to a dip now. Ignored if one is already running or the power is out. */
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
 	void TriggerDip();

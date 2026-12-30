@@ -4,6 +4,7 @@
 #include "CNDialogueSubsystem.h"
 #include "CNCompanionSubsystem.h"
 #include "CNMessageSubsystem.h"
+#include "CNPatrolDrone.h"
 #include "ColdNeonBreach.h"
 #include "StateAIController.h"
 #include "Terminal.h"
@@ -110,6 +111,15 @@ namespace CNWhisper
 	{
 		const APawn* Pawn = Cast<APawn>(Actor);
 		return Pawn ? Cast<AStateAIController>(Pawn->GetController()) : nullptr;
+	}
+
+	/** What she can mark: an enemy that still walks, or a searchlight drone (not an AI pawn, and it cannot be shot down). */
+	static bool IsLiveEnemy(AActor* Actor)
+	{
+		if (Cast<ACNPatrolDrone>(Actor)) return true;
+
+		const AStateAIController* Controller = GetEnemyController(Actor);
+		return Controller && !Controller->IsPawnIncapacitated();
 	}
 
 	static double Round1(double Value)
@@ -676,8 +686,7 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 	{
 	case ECNWhisperTarget::Enemy:
 	{
-		const AStateAIController* Enemy = CNWhisper::GetEnemyController(Target);
-		if (!Enemy || Enemy->IsPawnIncapacitated()) return Deny(TEXT("target"));
+		if (!CNWhisper::IsLiveEnemy(Target)) return Deny(TEXT("target"));
 		Location = Target->GetActorLocation();
 		break;
 	}
@@ -924,6 +933,10 @@ AActor* UCNWhisperOpsComponent::FindNearestTarget(ECNWhisperTarget Kind) const
 		{
 			APawn* Pawn = It->GetPawn();
 			if (Pawn && !It->IsPawnIncapacitated()) Consider(Pawn);
+		}
+		for (TActorIterator<ACNPatrolDrone> It(World); It; ++It)
+		{
+			Consider(*It);
 		}
 		break;
 	case ECNWhisperTarget::Terminal:

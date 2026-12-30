@@ -13,6 +13,8 @@
 //   /state "logRev" changes when the logs change; events log_new / log_decrypted / log_sent / log_fail.
 //   GET /cam?id=<camera map id> (step 6): JPEG of that camera (~3 fps while the feed is open; Trace rises),
 //   or 409 {"error":"looped|off|blackout|reverse"} = NO SIGNAL. Map cameras carry "name".
+//   /map "enemies" of type "searchlight" are drones (S4): "near" = dark ground under them, state "off" = blind.
+//   /map "grid" (only with drones): {dip} seconds until the grid drops, or {out} seconds until it is back (0 = no limit).
 //   /state whisper.scan {pct, limit, hold, code} (S8): a terminal scans Kaelen. The code goes to POST /ability?name=counter and holds the Trace.
 
 namespace
@@ -118,6 +120,16 @@ svg.shake{animation:shk .25s}
 #mapBox.armed #mapHead{color:var(--ink);font-weight:700}
 #mapCancel{display:none;font-size:10px;padding:3px 8px;border-color:var(--dim);color:var(--ash)}
 #mapBox.armed #mapCancel{display:block}
+#dip{display:none;align-items:center;gap:10px;padding:5px 8px;font-size:12px;letter-spacing:.15em;color:var(--ash);border-bottom:1px solid var(--line)}
+#dip.show{display:flex}
+#dipFill{height:100%;width:0;background:var(--ash)}
+#dipSec{width:34px;text-align:right;font-size:20px;color:var(--ink)}
+#dip.soon #dipTxt,#dip.soon #dipSec{color:var(--red)}
+#dip.soon #dipFill{background:var(--red)}
+#dip.out{background:var(--ink);color:var(--bg);font-weight:700}
+#dip.out #dipSec{color:var(--bg)}
+#dip.out .bar{display:none}
+#dip.out #dipTxt{flex:1}
 #map{flex:1 1 0;width:100%;min-height:0;display:block;touch-action:none}
 #map line,#map path,#map rect,#map circle,#map polygon{vector-effect:non-scaling-stroke}
 #map .grid line{stroke:#1c1b17;stroke-width:1}
@@ -135,6 +147,9 @@ svg.shake{animation:shk .25s}
 #map .foe{fill:var(--ash)}
 #map .foe.alert{fill:var(--red)}
 #map .foe.down{fill:var(--dim)}
+#map .drone{fill:var(--bg);stroke:var(--ink);stroke-width:1.5}
+#map .drone.alert{stroke:var(--red);fill:var(--red)}
+#map .drone.off{stroke:var(--dim)}
 #map .cam{fill:var(--bg);stroke:var(--ash);stroke-width:1.5}
 #map .cam.alert{stroke:var(--red);fill:var(--red)}
 #map .cam.looped,#map .cam.off{stroke:var(--dim)}
@@ -267,7 +282,7 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
   <button id="lgBtn"><span>ENCRYPTED SHARDS</span><span id="lgBadge"></span></button>
   <div class="row" id="trRow"><span>TRACE</span><div class="bar"><div id="trFill"></div></div><span id="trVal">0</span></div>
   <div id="abil"></div>
-  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
+  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><div id="dip"><span id="dipTxt"></span><div class="bar"><div id="dipFill"></div></div><b id="dipSec"></b></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
   <div id="noOps" class="sub">AWAITING TERMINAL BREACH...<br>KEEP THIS SCREEN OPEN.<br>THE MINISTRY IS LISTENING.</div>
   <div id="feed"></div>
  </section>
@@ -739,7 +754,21 @@ function mapOn(){return !!(last&&last.whisper)&&$("sIdle").classList.contains("s
 function pollMap(){
  if(mapBusy||!mapOn()){return}
  mapBusy=true;
- api("/map").then(function(m){map=m;drawMap();armUi()}).catch(function(){}).then(function(){mapBusy=false});
+ api("/map").then(function(m){map=m;drawMap();drawDip();armUi()}).catch(function(){}).then(function(){mapBusy=false});
+}
+
+/* Grid dip (S4): the drones are blind while the power is out. The last three seconds also buzz, for the "three, two, one". */
+var dipLast=-1,dipFull=60;
+function drawDip(){
+ var g=map&&map.grid,b=$("dip");b.classList.toggle("show",!!g);
+ if(!g){dipLast=-1;return}
+ var out=g.dip===undefined,t=Math.ceil(out?g.out:g.dip),soon=!out&&t<=3;
+ b.classList.toggle("out",out);b.classList.toggle("soon",soon);
+ $("dipTxt").textContent=out?"GRID DOWN // DRONES BLIND":"GRID DIP";
+ $("dipSec").textContent=out&&!t?"":t;
+ if(!out){if(g.dip>dipFull){dipFull=g.dip}$("dipFill").style.width=(100*g.dip/dipFull)+"%"}
+ var key=out?0:(soon?Math.max(1,t):-1);
+ if(key!==dipLast){if(key===0){vib(300)}else if(key>0){vib(60)}dipLast=key}
 }
 
 /* World (X forward/north, Y right/east) to SVG: x = Y, y = -X. UE yaw 0 = +X, 90 = +Y. */
@@ -748,6 +777,8 @@ function dir(yaw){var a=yaw*Math.PI/180;return [Math.sin(a),-Math.cos(a)]}
 function wedge(o,cls,g){
  var p=P(o.x,o.y),r=o.range||0,h=o.cone||0;if(r<=0||h<=0){return}
  var d1=dir(o.yaw-h),d2=dir(o.yaw+h);
+ var n=Math.min(o.near||0,r),q=function(d,k){return (p[0]+d[0]*k)+" "+(p[1]+d[1]*k)};
+ if(n>0){el("path",{"class":"cone "+cls,d:"M"+q(d1,n)+"L"+q(d1,r)+"A"+r+" "+r+" 0 "+(h>90?1:0)+" 1 "+q(d2,r)+"L"+q(d2,n)+"A"+n+" "+n+" 0 "+(h>90?1:0)+" 0 "+q(d1,n)+"Z"},g);return}
  el("path",{"class":"cone "+cls,d:"M"+p[0]+" "+p[1]+"L"+(p[0]+d1[0]*r)+" "+(p[1]+d1[1]*r)+"A"+r+" "+r+" 0 "+(h>90?1:0)+" 1 "+(p[0]+d2[0]*r)+" "+(p[1]+d2[1]*r)+"Z"},g);
 }
 function label(x,y,txt,cls,g){var t=el("text",{x:x,y:y,"font-size":9*mapU,"class":cls||""},g);t.textContent=txt}
@@ -779,7 +810,13 @@ function drawMap(){
  (m.enemies||[]).forEach(function(e){
   var p=P(e.x,e.y),d=dir(e.yaw),n=[-d[1],d[0]];
 )CNHTML",
-R"CNHTML(  if(e.state!=="down"){wedge(e,e.state,cones)}
+R"CNHTML(  if(e.state!=="down"&&e.state!=="off"){wedge(e,e.state,cones)}
+  if(e.type==="searchlight"){
+   var a=6*u;[[1,1],[1,-1]].forEach(function(k){el("line",{"class":"drone "+e.state,x1:p[0]-a*k[0],y1:p[1]-a*k[1],x2:p[0]+a*k[0],y2:p[1]+a*k[1]},marks)});
+   el("circle",{"class":"drone "+e.state,cx:p[0],cy:p[1],r:4*u},marks);
+   if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:13*u},marks)}
+   return;
+  }
   var tip=[p[0]+d[0]*9*u,p[1]+d[1]*9*u],l=[p[0]-d[0]*5*u+n[0]*6*u,p[1]-d[1]*5*u+n[1]*6*u],r=[p[0]-d[0]*5*u-n[0]*6*u,p[1]-d[1]*5*u-n[1]*6*u];
   el("polygon",{"class":"foe "+e.state,points:tip.join(",")+" "+l.join(",")+" "+r.join(",")},marks);
   if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:13*u},marks)}
