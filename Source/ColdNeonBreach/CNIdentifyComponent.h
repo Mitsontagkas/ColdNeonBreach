@@ -9,6 +9,7 @@
 
 class APawn;
 class UBiometricsComponent;
+class UCNWhisperOpsComponent;
 class USoundBase;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnCNIdentifyStarted);
@@ -58,7 +59,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Identify|Pulse", meta = (ClampMin = "0"))
 	float StressBPMPerSecond = 6.0f;
 
-	/** Whisper's Trace during the scan. It does not decay meanwhile. */
+	/** Whisper's Trace during the scan. It does not decay meanwhile. A right code on the phone holds it for a while. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Identify|Trace", meta = (ClampMin = "0"))
 	float TracePerSecond = 2.0f;
 
@@ -96,14 +97,18 @@ protected:
 
 private:
 	void AskPrompt(int32 Index);
+	/** 0-99: the scan never gets to 100. */
+	int32 GetScanPercent() const;
 	void BroadcastPrompt() const;
 
 	void Pass();
 	void Fail(const FText& HUDReason, const TCHAR* LogReason);
 	void CallEnforcers(APawn* InPlayer) const;
 
-	/** Gives the controls back and hides the panel. */
-	void EndIdentify();
+	UCNWhisperOpsComponent* GetWhisperOps() const;
+
+	/** Gives the controls back and hides the panel. ScanResult goes to the phone: passed, failed or cut. */
+	void EndIdentify(const TCHAR* ScanResult);
 
 	bool bActive = false;
 	TWeakObjectPtr<APawn> Player;

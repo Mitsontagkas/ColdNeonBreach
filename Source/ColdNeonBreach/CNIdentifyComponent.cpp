@@ -71,7 +71,7 @@ UCNIdentifyComponent::UCNIdentifyComponent()
 
 void UCNIdentifyComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (bActive) EndIdentify();
+	if (bActive) EndIdentify(TEXT("cut"));
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -143,17 +143,26 @@ void UCNIdentifyComponent::AskPrompt(int32 Index)
 	BroadcastPrompt();
 }
 
+int32 UCNIdentifyComponent::GetScanPercent() const
+{
+	const float Done = PromptIndex + 1.0f - PromptLeft / PromptSeconds;
+	return FMath::Clamp(FMath::FloorToInt(100.0f * Done / Rows.Num()), 0, 99);
+}
+
+UCNWhisperOpsComponent* UCNIdentifyComponent::GetWhisperOps() const
+{
+	const APawn* PlayerPawn = Player.Get();
+	return PlayerPawn ? PlayerPawn->FindComponentByClass<UCNWhisperOpsComponent>() : nullptr;
+}
+
 void UCNIdentifyComponent::BroadcastPrompt() const
 {
 	const UCNInterrogationSubsystem* Interrogation = UCNInterrogationSubsystem::Get(this);
 	if (!Interrogation || !Rows.IsValidIndex(PromptIndex)) return;
 
-	// Never 100: the scan stops at 99%.
-	const float Done = PromptIndex + 1.0f - PromptLeft / PromptSeconds;
-	const int32 Percent = FMath::Clamp(FMath::FloorToInt(100.0f * Done / Rows.Num()), 0, 99);
 	const FText Line = bAccepted ? LOCTEXT("Accepted", "ACCEPTED. STAY CALM") : Rows[PromptIndex].Question;
 
-	Interrogation->OnInterrogationUpdated.Broadcast(true, FText::Format(LOCTEXT("Prompt", "SCAN {0}%\n{1}"), Percent, Line),
+	Interrogation->OnInterrogationUpdated.Broadcast(true, FText::Format(LOCTEXT("Prompt", "SCAN {0}%\n{1}"), GetScanPercent(), Line),
 		ShownAnswers, FMath::Clamp(PromptLeft / PromptSeconds, 0.0f, 1.0f), MaxBPM, false);
 }
 
@@ -166,7 +175,7 @@ void UCNIdentifyComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	if (!Player.IsValid() || !Bio || Bio->bHasPassedOut)
 	{
 		UE_LOG(LogCNHacking, Log, TEXT("Identify: cut short"));
-		EndIdentify();
+		EndIdentify(TEXT("cut"));
 		return;
 	}
 	if (Bio->bIsInDangerZone)
@@ -183,14 +192,15 @@ void UCNIdentifyComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	}
 	if (PromptLeft <= 0.0f && PromptIndex == 0 && !bAccepted)
 	{
+		if (UCNWhisperOpsComponent* Ops = GetWhisperOps()) Ops->BeginScan(MaxBPM);
 		AskPrompt(0);
 	}
 
 	Bio->IncreaseBPM(StressBPMPerSecond * DeltaTime);
-	if (UCNWhisperOpsComponent* Ops = Player->FindComponentByClass<UCNWhisperOpsComponent>())
+	if (UCNWhisperOpsComponent* Ops = GetWhisperOps())
 	{
 		Ops->HoldTraceDecay(CNIdentifyUtil::TraceHoldSeconds);
-		Ops->AddTrace(TracePerSecond * DeltaTime);
+		Ops->UpdateScan(GetScanPercent(), TracePerSecond * DeltaTime);
 	}
 
 	if (Bio->CurrentBPM >= MaxBPM)
@@ -268,7 +278,7 @@ void UCNIdentifyComponent::Pass()
 		PC->PlayerCameraManager->StartCameraFade(CNIdentifyUtil::FlashAlpha, 0.0f, CNIdentifyUtil::FlashSeconds, FLinearColor::White);
 	}
 
-	EndIdentify();
+	EndIdentify(TEXT("passed"));
 	UCNMessageSubsystem::SendHUD(this, LOCTEXT("Passed", "NO ANOMALIES DETECTED"), ECNMessageSeverity::Success, 4.0f);
 	OnIdentifyFinished.Broadcast(true);
 }
@@ -278,7 +288,7 @@ void UCNIdentifyComponent::Fail(const FText& HUDReason, const TCHAR* LogReason)
 	UE_LOG(LogCNHacking, Log, TEXT("Identify: failed (%s), Trace +%.0f at the next checkpoint"), LogReason, FailTrace);
 
 	APawn* PlayerPawn = Player.Get();
-	EndIdentify();
+	EndIdentify(TEXT("failed"));
 	UCNMessageSubsystem::SendHUD(this, HUDReason, ECNMessageSeverity::Alert, 5.0f);
 
 	if (PlayerPawn)
@@ -311,12 +321,13 @@ void UCNIdentifyComponent::CallEnforcers(APawn* InPlayer) const
 	UE_LOG(LogCNHacking, Log, TEXT("Identify: silent alarm at %s, %d Enforcers called"), *Location.ToCompactString(), NumCalled);
 }
 
-void UCNIdentifyComponent::EndIdentify()
+void UCNIdentifyComponent::EndIdentify(const TCHAR* ScanResult)
 {
 	bActive = false;
 	PromptLeft = 0.0f;
 	SetComponentTickEnabled(false);
 
+	if (UCNWhisperOpsComponent* Ops = GetWhisperOps()) Ops->EndScan(ScanResult);
 	if (UBiometricsComponent* Bio = PlayerBio.Get()) Bio->bIsInterrogated = false;
 	if (const APawn* PlayerPawn = Player.Get())
 	{
