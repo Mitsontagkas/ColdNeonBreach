@@ -28,7 +28,7 @@ class Zone:
     areas:   build order. A wall shared by two rooms belongs to the first area listed.
     pieces:  function that returns every Piece of the zone.
     markers: (area, text, x, y, z of the floor, facing). Facing = direction the player comes from.
-    lights:  (area, x, y, z, radius, candelas, (r, g, b)).
+    lights:  (area, x, y, z, radius, candelas, (r, g, b)), then any extra actor tags ("Grid" = goes dark with the grid).
     """
 
     def __init__(self, name, level, origin, areas, pieces, markers, lights):
@@ -174,14 +174,14 @@ def build(zone, areas, clear_only=False):
     def world(p):
         return unreal.Vector(zone.origin[0] + p[0], zone.origin[1] + p[1], zone.origin[2] + p[2])
 
-    def spawn(actor_class, area, folder, label, position, pitch=0.0, yaw=0.0):
+    def spawn(actor_class, area, folder, label, position, pitch=0.0, yaw=0.0, tags=()):
         rotation = unreal.Rotator(roll=0.0, pitch=pitch, yaw=yaw)
         actor = actors.spawn_actor_from_class(actor_class, world(position), rotation)
         if not actor:
             raise RuntimeError("Could not spawn %s." % label)
         # Set again: placing an actor in the Editor can snap it to the grid.
         actor.set_actor_location_and_rotation(world(position), rotation, False, True)
-        actor.tags = [TAG, "%s_%s" % (TAG, area)]
+        actor.tags = [TAG, "%s_%s" % (TAG, area)] + list(tags)
         actor.set_actor_label("%s_%s" % (area, label))
         actor.set_folder_path("Greybox/%s/%s" % (area, folder))
         return actor
@@ -224,9 +224,9 @@ def build(zone, areas, clear_only=False):
                     component.set_world_size(24.0)
                     component.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER)
                     component.set_text_render_color(unreal.Color(r=255, g=200, b=0, a=255))
-                for i, (area, x, y, z, radius, candelas, rgb) in enumerate(lights):
+                for i, (area, x, y, z, radius, candelas, rgb, *tags) in enumerate(lights):
                     task.enter_progress_frame(1, "Lights")
-                    actor = spawn(unreal.PointLight, area, "Lights", "TempLight_%d" % (i + 1), (x, y, z))
+                    actor = spawn(unreal.PointLight, area, "Lights", "TempLight_%d" % (i + 1), (x, y, z), tags=tags)
                     component = actor.get_component_by_class(unreal.PointLightComponent)
                     component.set_mobility(unreal.ComponentMobility.MOVABLE)
                     component.set_intensity_units(unreal.LightUnits.CANDELAS)

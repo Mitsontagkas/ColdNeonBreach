@@ -17,10 +17,12 @@ enum class ECNGridState : uint8
 	/** Lights and drones are dark for a few seconds. */
 	Dip,
 	/** Scripted power cut (StartBlackout). The cycle waits. */
-	Blackout
+	Blackout,
+	/** Scripted countdown to a blackout (StartBlackoutCountdown). Still powered, the cycle waits. */
+	Interrupt
 };
 
-/** 3, 2, 1: seconds until the dip. */
+/** 3, 2, 1: seconds until the dip. A scripted countdown starts from its own number. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNGridCountdown, int32, SecondsLeft);
 /** false = a dip or a blackout started, true = the power is back. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNGridPowerChanged, bool, bPowered);
@@ -62,13 +64,13 @@ public:
 
 	/** false during a dip or a blackout. */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Grid")
-	bool IsPowered() const { return State == ECNGridState::Online || State == ECNGridState::Telegraph; }
+	bool IsPowered() const { return State != ECNGridState::Dip && State != ECNGridState::Blackout; }
 
 	/** Brightness of the grid lights, 0 to 1. For emissive materials in Blueprint. */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Grid")
 	float GetLightScale() const { return LightScale; }
 
-	/** Seconds until the next dip starts. 0 while the power is out, -1 when the automatic cycle is off. */
+	/** Seconds until the next dip or scripted blackout starts. 0 while the power is out, -1 when the automatic cycle is off. */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Grid")
 	float GetSecondsToDip() const;
 
@@ -83,6 +85,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
 	void StartBlackout(float Seconds = 60.0f);
 
+	/**
+	 * Scripted: Countdown seconds with power, then a blackout of BlackoutSeconds. In the last LightsOutSeconds the grid
+	 * lights within Radius of Location go out one by one, the farthest first. The others go out with the power. A running
+	 * dip ends at once.
+	 * false = a blackout or another countdown is already running.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
+	bool StartBlackoutCountdown(float Countdown, float BlackoutSeconds, float LightsOutSeconds, FVector Location, float Radius);
+
+	/** Ends a blackout, or cancels the countdown to one. */
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
 	void EndBlackout();
 
@@ -105,6 +117,7 @@ private:
 
 	void StartTelegraph(float Seconds);
 	void UpdateTelegraph(float DeltaTime);
+	void UpdateInterrupt(float DeltaTime);
 	void CutPower(ECNGridState NewState, float Seconds);
 	void RestorePower();
 	void UpdateHolo(float DeltaTime);
@@ -112,6 +125,7 @@ private:
 	/** Finds the tagged lights again before each dip, so streamed levels need no registration. */
 	void GatherLights();
 	void SetLightScale(float NewScale);
+	void ApplyLightScale();
 
 	ECNGridState State = ECNGridState::Online;
 	float TimeToDip = 0.0f;
@@ -119,6 +133,13 @@ private:
 	/** Seconds left without power. 0 = no time limit (blackout only). */
 	float OutageTimeLeft = 0.0f;
 	float TimeToStutter = 0.0f;
+
+	/** Interrupt only: the blackout that follows, and how long the lights take to go out. */
+	float NextBlackoutSeconds = 0.0f;
+	float InterruptLightsOutSeconds = 0.0f;
+	/** Interrupt only: GridLights is sorted, the ones from FirstNearLight on go out one by one. NextLightOut is the next. */
+	int32 FirstNearLight = 0;
+	int32 NextLightOut = 0;
 
 	TArray<FGridLight> GridLights;
 	float LightScale = 1.0f;

@@ -156,6 +156,7 @@ MARKERS = [
 ]
 
 # Temporary lights: (area, x, y, z, radius, candelas, (r, g, b)). Colours follow section 5 of the blueprint.
+# The service level goes dark in the blackout (tag "Grid"). Only the LEDs of the power conduits stay on.
 COLD, VIOLET, GOLD, RED, BLUE = ((0.8, 0.9, 1.0), (0.6, 0.25, 1.0), (1.0, 0.8, 0.4), (1.0, 0.1, 0.08), (0.3, 0.5, 1.0))
 LIGHTS = [
     ("A0", 7700, 430, 210, 1000, 6, COLD),
@@ -170,14 +171,14 @@ LIGHTS = [
     ("A3", 5800, 2600, 700, 2600, 60, GOLD),
     ("A3", 7700, 2900, 1050, 2600, 70, COLD),
     ("A4", 3300, 3780, 330, 700, 6, RED),
-    ("A4", 2800, 4120, 180, 900, 6, COLD),
-    ("A4", 3200, 4540, 0, 1300, 10, COLD),
-    ("A4", 4800, 4540, 0, 1300, 10, COLD),
-    ("A4", 6400, 4540, 0, 1300, 10, COLD),
-    ("A5", 7800, 4540, 0, 1300, 10, BLUE),
+    ("A4", 2800, 4120, 180, 900, 6, COLD, "Grid"),
+    ("A4", 3200, 4540, 0, 1300, 10, COLD, "Grid"),
+    ("A4", 4800, 4540, 0, 1300, 10, COLD, "Grid"),
+    ("A4", 6400, 4540, 0, 1300, 10, COLD, "Grid"),
+    ("A5", 7800, 4540, 0, 1300, 10, BLUE, "Grid"),
     ("A6", 7800, 5600, -90, 1200, 3, BLUE),
     ("A6", 9170, 5600, -120, 1000, 6, COLD),
-]
+] + [("A4", x, 4310, SERVICE_Z + 150, 300, 0.5, BLUE) for x in CONDUITS_X]
 
 ZONE = Zone("Zone A", TARGET_LEVEL, ORIGIN, AREAS, all_pieces, MARKERS, LIGHTS)
 
