@@ -30,6 +30,17 @@ namespace CNWhisper
 	static const FName Counter(TEXT("counter"));
 	static const FName Abort(TEXT("abort"));
 
+	/** Random digits 1-4, the keys on the phone. */
+	static FString MakeCode(int32 Length)
+	{
+		FString Code;
+		for (int32 Index = 0; Index < Length; ++Index)
+		{
+			Code.AppendChar(TCHAR('1' + FMath::RandRange(0, 3)));
+		}
+		return Code;
+	}
+
 	static FCNWhisperAbilityRow MakeRow(const FText& Label, ECNWhisperTarget Target, float Cooldown, float TraceCost, float Duration, float Range, bool bEnabled = true)
 	{
 		FCNWhisperAbilityRow Row;
@@ -334,6 +345,15 @@ void UCNWhisperOpsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		break;
 	}
 
+	if (bScanActive && ScanHoldLeft > 0.0f)
+	{
+		ScanHoldLeft -= DeltaTime;
+		if (ScanHoldLeft <= 0.0f)
+		{
+			NewScanCode();
+		}
+	}
+
 	TickAI(DeltaTime);
 
 	// Expire pings.
@@ -427,6 +447,63 @@ void UCNWhisperOpsComponent::ReduceTrace(float Amount)
 	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: Kaelen lowered Trace by %.0f -> %.0f"), Amount, Trace);
 }
 
+// S8: a terminal scans Kaelen (UCNIdentifyComponent). Whisper cannot stop it, only hold the Trace.
+
+void UCNWhisperOpsComponent::BeginScan(float MaxBPM)
+{
+	bScanActive = true;
+	ScanPercent = 0;
+	ScanMaxBPM = MaxBPM;
+	NewScanCode();
+	Push(TEXT("scan_start"));
+}
+
+void UCNWhisperOpsComponent::UpdateScan(int32 Percent, float TraceAmount)
+{
+	if (!bScanActive) return;
+
+	ScanPercent = Percent;
+	if (ScanHoldLeft <= 0.0f)
+	{
+		AddTrace(TraceAmount);
+	}
+}
+
+void UCNWhisperOpsComponent::EndScan(const TCHAR* Result)
+{
+	if (!bScanActive) return;
+
+	bScanActive = false;
+	ScanHoldLeft = 0.0f;
+	ScanCode.Reset();
+	Push(TEXT("scan_end"), Result);
+}
+
+void UCNWhisperOpsComponent::NewScanCode()
+{
+	ScanHoldLeft = 0.0f;
+	ScanCode = CNWhisper::MakeCode(ScanCodeLength);
+	UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: scan code %s, Trace %.0f"), *ScanCode, Trace);
+}
+
+FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleScanCounter(const FString& Code)
+{
+	if (ScanCode.IsEmpty()) return Deny(TEXT("held"));
+
+	if (Code == ScanCode)
+	{
+		ScanCode.Reset();
+		ScanHoldLeft = ScanHoldSeconds;
+		Push(TEXT("scan_hold"), FString::Printf(TEXT("%d"), FMath::RoundToInt(ScanHoldSeconds)));
+		UE_LOG(LogCNHacking, Log, TEXT("WhisperOps: scan code right, Trace held at %.0f for %.1f s"), Trace, ScanHoldSeconds);
+		return Accept();
+	}
+
+	Push(TEXT("counter_fail"));
+	AddTrace(ScanFailTrace);
+	return Deny(TEXT("wrong"));
+}
+
 void UCNWhisperOpsComponent::StartReverseHack()
 {
 	if (LinkState == ECNWhisperLinkState::ReverseHack || LinkState == ECNWhisperLinkState::Blackout) return;
@@ -434,11 +511,7 @@ void UCNWhisperOpsComponent::StartReverseHack()
 	SetTrace(100.0f);
 	StateTimer = ReverseHackWindow;
 
-	CounterCode.Reset();
-	for (int32 Index = 0; Index < CounterCodeLength; ++Index)
-	{
-		CounterCode.AppendChar(TCHAR('1' + FMath::RandRange(0, 3)));
-	}
+	CounterCode = CNWhisper::MakeCode(CounterCodeLength);
 
 	SetLinkState(ECNWhisperLinkState::ReverseHack);
 	Push(TEXT("reverse_start"));
@@ -576,7 +649,7 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 	if (!Row->bEnabled) return Deny(TEXT("unavailable"));
 	if (LinkState == ECNWhisperLinkState::Blackout) return Deny(TEXT("blackout"));
 
-	// Counter-hack: only meaningful while being traced.
+	// Counter-hack: only meaningful while being traced, or while a terminal scans Kaelen.
 	if (Request.Ability == CNWhisper::Counter)
 	{
 		return HandleCounter(Request.Arg);
@@ -683,7 +756,10 @@ FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleAbility(const FCNWhisperAb
 
 FCNWhisperAbilityResult UCNWhisperOpsComponent::HandleCounter(const FString& Code)
 {
-	if (LinkState != ECNWhisperLinkState::ReverseHack) return Deny(TEXT("noreverse"));
+	if (LinkState != ECNWhisperLinkState::ReverseHack)
+	{
+		return bScanActive ? HandleScanCounter(Code) : Deny(TEXT("noreverse"));
+	}
 
 	if (Code == CounterCode)
 	{
@@ -993,6 +1069,15 @@ void UCNWhisperOpsComponent::WriteStateJson(const TSharedRef<FJsonObject>& Out) 
 	if (LinkState == ECNWhisperLinkState::ReverseHack)
 	{
 		Out->SetStringField(TEXT("code"), CounterCode);
+	}
+	else if (bScanActive && LinkState != ECNWhisperLinkState::Blackout)
+	{
+		const TSharedRef<FJsonObject> ScanJson = MakeShared<FJsonObject>();
+		ScanJson->SetNumberField(TEXT("pct"), ScanPercent);
+		ScanJson->SetNumberField(TEXT("limit"), FMath::RoundToInt(ScanMaxBPM));
+		ScanJson->SetNumberField(TEXT("hold"), CNWhisper::Round1(FMath::Max(0.0f, ScanHoldLeft)));
+		ScanJson->SetStringField(TEXT("code"), ScanCode);
+		Out->SetObjectField(TEXT("scan"), ScanJson);
 	}
 
 	TArray<TSharedPtr<FJsonValue>> AbilitiesJson;

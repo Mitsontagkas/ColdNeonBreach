@@ -161,6 +161,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "1"))
 	float BlackoutDuration = 20.0f;
 
+	/** S8: digits (1-4) of the code she enters while a terminal scans Kaelen (IDENTIFY). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "3", ClampMax = "8"))
+	int32 ScanCodeLength = 4;
+
+	/** S8: the right code stops the Trace of the scan for this long. Then comes a new code. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "0.5", Units = "s"))
+	float ScanHoldSeconds = 5.0f;
+
+	/** S8: Trace added by a wrong code during the scan. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "0"))
+	float ScanFailTrace = 5.0f;
+
 	/** Trace when the link comes back after a blackout. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Whisper|Trace", meta = (ClampMin = "0", ClampMax = "99"))
 	float TraceAfterBlackout = 30.0f;
@@ -243,6 +255,15 @@ public:
 	/** S8: no decay for this long. Repeated while a terminal scans Kaelen. */
 	void HoldTraceDecay(float Seconds) { TraceHoldLeft = FMath::Max(TraceHoldLeft, Seconds); }
 
+	/** S8: a terminal starts to scan Kaelen. The phone shows his pulse against MaxBPM and a code that holds the Trace. */
+	void BeginScan(float MaxBPM);
+
+	/** S8: every tick of the scan. TraceAmount is dropped while a right code holds the Trace. */
+	void UpdateScan(int32 Percent, float TraceAmount);
+
+	/** S8: Result (passed, failed, cut) goes to the phone. */
+	void EndScan(const TCHAR* Result);
+
 	UFUNCTION(BlueprintPure, Category = "Whisper")
 	bool IsEnemyPinged(const AActor* Enemy) const;
 
@@ -285,6 +306,8 @@ private:
 	float GetCooldownLeft(FName Ability) const;
 
 	FCNWhisperAbilityResult HandleCounter(const FString& Code);
+	FCNWhisperAbilityResult HandleScanCounter(const FString& Code);
+	void NewScanCode();
 	FCNWhisperAbilityResult Accept() const;
 	FCNWhisperAbilityResult Deny(const TCHAR* Reason) const;
 
@@ -324,6 +347,13 @@ private:
 	/** Seconds left in the reverse hack or blackout. */
 	float StateTimer = 0.0f;
 	FString CounterCode;
+
+	/** S8: a terminal is scanning Kaelen. ScanCode is empty while the Trace is held. */
+	bool bScanActive = false;
+	int32 ScanPercent = 0;
+	float ScanMaxBPM = 0.0f;
+	float ScanHoldLeft = 0.0f;
+	FString ScanCode;
 
 	/** World time at which each ability is ready again. */
 	TMap<FName, double> ReadyAt;

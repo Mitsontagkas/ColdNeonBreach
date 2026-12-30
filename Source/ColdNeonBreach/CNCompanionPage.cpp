@@ -13,6 +13,7 @@
 //   /state "logRev" changes when the logs change; events log_new / log_decrypted / log_sent / log_fail.
 //   GET /cam?id=<camera map id> (step 6): JPEG of that camera (~3 fps while the feed is open; Trace rises),
 //   or 409 {"error":"looped|off|blackout|reverse"} = NO SIGNAL. Map cameras carry "name".
+//   /state whisper.scan {pct, limit, hold, code} (S8): a terminal scans Kaelen. The code goes to POST /ability?name=counter and holds the Trace.
 
 namespace
 {
@@ -50,11 +51,11 @@ button{font:inherit;font-weight:700;cursor:pointer;border-radius:0;border:1px so
 #pairErr{color:var(--red);text-align:center;min-height:1.2em;font-size:13px;letter-spacing:.2em}
 .bpm{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.15em;color:var(--ash)}
 .bar{position:relative;flex:1;height:8px;background:var(--panel);border:1px solid var(--dim);overflow:hidden}
-#bpmFill{height:100%;width:0;background:var(--ash);transition:width .2s,background .2s}
-#bpmFill.hot{background:var(--red)}
-#bpmMark{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--red)}
-#bpmVal{width:64px;text-align:right;color:var(--ink);font-weight:700}
-#bpmVal.hot{color:var(--red);animation:rec .5s steps(1) infinite}
+#bpmFill,#scPulse,#scTrace{height:100%;width:0;background:var(--ash);transition:width .2s,background .2s}
+#bpmFill.hot,#scPulse.hot,#scTrace.hot{background:var(--red)}
+#bpmMark,#scMark{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--red)}
+#bpmVal,#scBpm,#scTr{width:64px;text-align:right;color:var(--ink);font-weight:700}
+#bpmVal.hot,#scBpm.hot,#scTr.hot{color:var(--red);animation:rec .5s steps(1) infinite}
 #title{text-align:center;font-size:14px;letter-spacing:.24em;color:var(--ink);font-weight:700}
 #title:before,#title:after{content:" \2014 ";color:var(--dim)}
 #hint{text-align:center;font-size:11px;letter-spacing:.14em;color:var(--ash);min-height:1.3em}
@@ -158,6 +159,10 @@ svg.shake{animation:shk .25s}
 #revPad{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #revPad button{font-size:40px;padding:20px 0;border-color:var(--red)}
 #revPad button:active{background:var(--red);color:var(--bg)}
+#revPad.off{opacity:.25;pointer-events:none}
+#revChips{min-height:44px}
+#scBars{display:none;flex-direction:column;gap:8px}
+#scBars.show{display:flex}
 #black{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#000;z-index:48}
 #black.show{display:flex}
 #black h1{color:var(--dim);animation:rec 2.4s steps(1) infinite}
@@ -268,10 +273,14 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
  </section>
 
  <section id="sRev" class="screen">
-  <div class="stamp">REVERSE TRACE</div>
-  <h1>THEY ARE TRACING YOU</h1>
+  <div class="stamp" id="revStamp">REVERSE TRACE</div>
+  <h1 id="revHead">THEY ARE TRACING YOU</h1>
   <div id="revTimer">--</div>
-  <div class="sub">ENTER THE COUNTER-SIGNATURE</div>
+  <div id="scBars">
+   <div class="row"><span>PULSE</span><div class="bar"><div id="scPulse"></div><div id="scMark"></div></div><span id="scBpm">--</span></div>
+   <div class="row"><span>TRACE</span><div class="bar"><div id="scTrace"></div></div><span id="scTr">0</span></div>
+  </div>
+  <div class="sub" id="revSub">ENTER THE COUNTER-SIGNATURE</div>
   <div id="revChips"></div>
   <div id="revPad"></div>
  </section>
@@ -378,6 +387,7 @@ function apply(s){
  $("black").classList.toggle("show",!!w&&w.link==="blackout");
  if(w&&w.link==="blackout"){$("blackSub").textContent="CARRIER LOST // RETRY IN "+Math.ceil(w.timer)+"S";closePick();camShut()}
  if(w&&w.link==="reverse"){closePick();lgShut();camShut();show("sRev");drawRev(w);return}
+ if(w&&w.scan&&!s.active){closePick();lgShut();camShut();show("sRev");drawScan(s);return}
  revKey="";
  if(!s.active){show("sIdle");drawOps(s);if(CAM.id>=0){camUi()}return}
  closePick();lgShut();camShut();
@@ -414,11 +424,13 @@ var EVTXT={level:function(t){return "SECTOR "+t},hack_start:function(t){return "
  counter_ok:function(){return "COUNTER-HACK ACCEPTED"},counter_fail:function(){return "COUNTER-HACK REJECTED"},
  counter_timeout:function(){return "TRACE COMPLETE"},blackout_start:function(){return "BLACKOUT"},
  blackout_end:function(){return "CARRIER RESTORED"},trace_down:function(t){return "KAELEN CUT THE TRACE -"+t},
+ scan_start:function(){return "IDENTIFY // KAELEN IS BEING SCANNED"},scan_hold:function(t){return "TRACE HELD "+t+"S"},
+ scan_end:function(t){return t==="passed"?"NO ANOMALIES DETECTED":(t==="failed"?"KAELEN EXPOSED":"SCAN CUT SHORT")},
  cam_alert:function(){return "CAMERA ALARM // KAELEN SEEN"},cam_looped:function(){return "CAMERA ON LOOP"},cam_restored:function(){return "CAMERA FEED LIVE AGAIN"},
  log_new:function(t){return "SHARD INTERCEPTED: "+t.toUpperCase()},log_decrypted:function(t){return "DECRYPTED: "+t.toUpperCase()},
  log_sent:function(t){return "SENT TO KAELEN: "+t.toUpperCase()},log_fail:function(){return "REDACTION FAILED // TRACE UP"}};
-var EVWARN={cam_alert:1,ice_trace:1,ability_denied:1,reverse_start:1,counter_fail:1,counter_timeout:1,blackout_start:1,hack_error:1,log_fail:1};
-var REASON={cooldown:"RECHARGING",busy:"LINE BUSY",target:"TARGET LOST",hacked:"ALREADY OPEN",reverse:"TRACE IN PROGRESS",
+var EVWARN={scan_start:1,cam_alert:1,ice_trace:1,ability_denied:1,reverse_start:1,counter_fail:1,counter_timeout:1,blackout_start:1,hack_error:1,log_fail:1};
+var REASON={held:"TRACE ALREADY HELD",cooldown:"RECHARGING",busy:"LINE BUSY",target:"TARGET LOST",hacked:"ALREADY OPEN",reverse:"TRACE IN PROGRESS",
  blackout:"NO SIGNAL",unavailable:"NOT AVAILABLE",nocamera:"NO CAMERA",noplayer:"NO AGENT",paused:"AGENT PAUSED",
  wrong:"WRONG SIGNATURE",state:"ALREADY DECRYPTED",denied:"MINISTRY LOCK // CANNOT SEND",id:"SHARD LOST",answer:"BAD ANSWER",looped:"ALREADY LOOPED",nohack:"NOTHING TO ABORT",unknown:"UNKNOWN COMMAND",error:"RELAY ERROR"};
 
@@ -518,6 +530,9 @@ function events(s){
   feed.unshift({t:txt,w:!!EVWARN[e.type]});
   if(!live){return}
   if(e.type==="reverse_start"){vib([200,80,200,80,200])}
+  else if(e.type==="scan_start"){vib([120,60,120,60,120])}
+  else if(e.type==="scan_hold"){vib([30,40,30])}
+  else if(e.type==="scan_end"){if(e.text==="passed"){banner("NO ANOMALIES","KAELEN WALKS OUT","win");vib([60,40,200])}else if(e.text==="failed"){banner("KAELEN EXPOSED","ENFORCERS INBOUND","bad");vib(400)}}
   else if(e.type==="counter_ok"){banner("TRACE SHAKEN","LINK SECURE // YOU'RE A GHOST","win");vib([60,40,60,40,200])}
   else if(e.type==="blackout_end"){banner("CARRIER RESTORED","WHISPER BACK ON THE LINE","win");vib([60,40,200])}
   else if(e.type==="cam_alert"){var fa=$("flash");fa.classList.add("on");setTimeout(function(){fa.classList.remove("on")},60);vib([100,50,100])}
@@ -811,9 +826,38 @@ function send(name,extra){
 
 function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t}return a}
 
+/* sRev serves two cases: the reverse hack (Trace at 100) and the IDENTIFY scan, where a right code holds the Trace. */
+function revText(scan){
+ $("revStamp").textContent=scan?"IDENTIFY":"REVERSE TRACE";
+ $("revHead").textContent=scan?"THEY ARE SCANNING KAELEN":"THEY ARE TRACING YOU";
+ $("scBars").classList.toggle("show",scan);
+}
+
 function drawRev(w){
+ revText(false);
  $("revTimer").textContent=Math.max(0,w.timer).toFixed(1);
- var code=w.code||"";
+ $("revSub").textContent="ENTER THE COUNTER-SIGNATURE";
+ $("revPad").classList.remove("off");
+ drawCode(w.code||"");
+}
+
+function drawScan(s){
+ var c=s.whisper.scan,top=Math.max(1,c.limit*1.5),over=s.bpm>=c.limit;
+ revText(true);
+ $("revTimer").textContent=c.pct+"%";
+ $("scPulse").style.width=Math.min(100,100*s.bpm/top)+"%";$("scPulse").classList.toggle("hot",over);
+ $("scMark").style.left=(100*c.limit/top)+"%";
+ $("scBpm").textContent=s.bpm;$("scBpm").classList.toggle("hot",over);
+ var tr=s.whisper.trace,hot=tr>=70;
+ $("scTrace").style.width=Math.min(100,tr)+"%";$("scTrace").classList.toggle("hot",hot);
+ $("scTr").textContent=tr;$("scTr").classList.toggle("hot",hot);
+ auSetTrace(tr/100);
+ $("revSub").textContent=over?"TOO HIGH. TELL HIM TO BREATHE":(c.code?"ENTER THE CODE TO HOLD THE TRACE":"TRACE HELD "+c.hold.toFixed(1)+"S");
+ $("revPad").classList.toggle("off",!c.code);
+ drawCode(c.code||"");
+}
+
+function drawCode(code){
  if(code!==revKey){revKey=code;revIn="";buildRevPad()}
  var c=$("revChips");c.innerHTML="";
  for(var i=0;i<code.length;i++){var e=document.createElement("div");e.className="chip"+(i<revIn.length?" done":(i===revIn.length?" cur":""));e.textContent=code.charAt(i);c.appendChild(e)}
@@ -828,13 +872,15 @@ function buildRevPad(){
  });
 }
 
+function revDraw(){var w=last&&last.whisper;if(!w){return}if(w.scan){drawScan(last)}else{drawRev(w)}}
+
 function revPress(d){
  if(!revKey||revIn.length>=revKey.length){return}
  revIn+=d;vib(12);buildRevPad();
- if(last&&last.whisper){drawRev(last.whisper)}
+ revDraw()
  if(revIn.length===revKey.length){
   var guess=revIn;
-  send("counter","&arg="+guess).then(function(r){if(!r||!r.ok){revIn="";if(last&&last.whisper){drawRev(last.whisper)}}});
+  send("counter","&arg="+guess).then(function(r){if(!r||!r.ok){revIn="";revDraw()}});
  }
 }
 
