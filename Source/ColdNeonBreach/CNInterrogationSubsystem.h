@@ -10,6 +10,7 @@
 class ACameraActor;
 class APawn;
 class APlayerController;
+class ACNClearanceScanner;
 class AStateAIController;
 class UAudioComponent;
 class UBiometricsComponent;
@@ -64,6 +65,9 @@ public:
 	/** S8: a terminal asks instead of an Enforcer. It gets the keys and uses OnInterrogationUpdated for the HUD. Null = done. */
 	void SetActiveIdentify(UCNIdentifyComponent* InIdentify);
 
+	/** A2: the same for a face scanner of the checkpoint gates. */
+	void SetActiveScanner(ACNClearanceScanner* InScanner);
+
 	// --- UTickableWorldSubsystem ---
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -90,6 +94,7 @@ private:
 
 	bool bActive = false;
 	TWeakObjectPtr<UCNIdentifyComponent> ActiveIdentify;
+	TWeakObjectPtr<ACNClearanceScanner> ActiveScanner;
 
 	TWeakObjectPtr<UCNInterrogatorComponent> Interrogator;
 	TWeakObjectPtr<AStateAIController> InterrogatorAI;

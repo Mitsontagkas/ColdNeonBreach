@@ -5,6 +5,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNClearanceScanner.h"
 #include "CNIdentifyComponent.h"
 #include "CNMessageSubsystem.h"
 #include "CNSuspicionComponent.h"
@@ -74,7 +75,7 @@ TStatId UCNInterrogationSubsystem::GetStatId() const
 
 bool UCNInterrogationSubsystem::CanStart(const APawn* InSuspect) const
 {
-	if (bActive || ActiveIdentify.IsValid() || !InSuspect || GetWorld()->GetTimeSeconds() < NextAllowedTime) return false;
+	if (bActive || ActiveIdentify.IsValid() || ActiveScanner.IsValid() || !InSuspect || GetWorld()->GetTimeSeconds() < NextAllowedTime) return false;
 
 	const UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(InSuspect);
 	if (!Suspicion || Suspicion->IsAlerted() || !Suspicion->IsWatched()) return false;
@@ -206,11 +207,21 @@ void UCNInterrogationSubsystem::SetActiveIdentify(UCNIdentifyComponent* InIdenti
 	ActiveIdentify = InIdentify;
 }
 
+void UCNInterrogationSubsystem::SetActiveScanner(ACNClearanceScanner* InScanner)
+{
+	ActiveScanner = InScanner;
+}
+
 void UCNInterrogationSubsystem::SubmitAnswer(int32 AnswerNumber)
 {
 	if (UCNIdentifyComponent* Identify = ActiveIdentify.Get())
 	{
 		Identify->SubmitAnswer(AnswerNumber);
+		return;
+	}
+	if (ACNClearanceScanner* Scanner = ActiveScanner.Get())
+	{
+		Scanner->SubmitAnswer(AnswerNumber);
 		return;
 	}
 
