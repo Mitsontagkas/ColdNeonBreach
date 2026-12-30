@@ -225,6 +225,25 @@ bool ACNPatrolDrone::CanSeePlayer(const APawn* Player) const
 	return false;
 }
 
+void ACNPatrolDrone::GetLitGround(float& OutNear, float& OutFar, float& OutHalfAngle) const
+{
+	// Degrees below the horizon. Live, because a locked drone aims at the player.
+	const float Down = FMath::Clamp(-static_cast<float>(FRotator::NormalizeAxis(LightPivot->GetRelativeRotation().Pitch)), 0.0f, 90.0f);
+	const float NearAngle = Down + ViewHalfAngle;
+	const float FarAngle = Down - ViewHalfAngle;
+
+	OutFar = FMath::Sqrt(FMath::Max(0.0f, FMath::Square(ViewDistance) - FMath::Square(FlightHeight)));
+	if (FarAngle > 0.0f)
+	{
+		OutFar = FMath::Min(OutFar, FlightHeight / FMath::Tan(FMath::DegreesToRadians(FarAngle)));
+	}
+	OutNear = NearAngle < 90.0f ? FMath::Min(OutFar, FlightHeight / FMath::Tan(FMath::DegreesToRadians(NearAngle))) : 0.0f;
+
+	// Seen from above, a cone that points down looks wider.
+	const float Flat = FMath::Max(0.01f, FMath::Cos(FMath::DegreesToRadians(Down)));
+	OutHalfAngle = FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(ViewHalfAngle)) / Flat));
+}
+
 void ACNPatrolDrone::UpdateDetection(float DeltaTime, bool bSees)
 {
 	const float OldDetection = Detection;

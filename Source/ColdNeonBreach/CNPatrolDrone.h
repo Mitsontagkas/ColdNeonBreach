@@ -137,6 +137,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Drone")
 	ECNDroneState GetDroneState() const { return State; }
 
+	/** The lit ground as the phone map draws it: a ring segment around the drone, from near to far (cm). */
+	void GetLitGround(float& OutNear, float& OutFar, float& OutHalfAngle) const;
+
 	/** For the Blueprint child: siren on Locked, engine sound down on Offline. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Drone")
 	void OnDroneStateChanged(ECNDroneState OldState, ECNDroneState NewState);

@@ -4,6 +4,8 @@
 #include "CNCompanionPage.h"
 #include "CNIdentifyComponent.h"
 #include "CNMessageSubsystem.h"
+#include "CNPatrolDrone.h"
+#include "CNSyncCycleSubsystem.h"
 #include "CNWhisperOpsComponent.h"
 #include "CNLogSubsystem.h"
 #include "ColdNeonBreach.h"
@@ -1461,6 +1463,52 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			EnemyJson->SetBoolField(TEXT("pinged"), Ops && Ops->IsEnemyPinged(EnemyPawn));
 			EnemiesJson.Add(MakeShared<FJsonValueObject>(EnemyJson));
 			AddPoint(Location);
+		}
+
+		// Searchlight drones (S4): not AI pawns. "near" leaves out the dark ground under the drone.
+		bool bAnyDrone = false;
+		for (TActorIterator<ACNPatrolDrone> It(World); It; ++It)
+		{
+			ACNPatrolDrone* Drone = *It;
+			const FVector Location = Drone->GetActorLocation();
+			const ECNDroneState DroneState = Drone->GetDroneState();
+			const TCHAR* State = TEXT("patrol");
+			if (DroneState == ECNDroneState::Locked)       State = TEXT("alert");
+			else if (DroneState == ECNDroneState::Offline) State = TEXT("off");
+
+			float Near = 0.0f;
+			float Far = 0.0f;
+			float HalfAngle = 0.0f;
+			Drone->GetLitGround(Near, Far, HalfAngle);
+
+			const TSharedRef<FJsonObject> DroneJson = MakeShared<FJsonObject>();
+			DroneJson->SetNumberField(TEXT("id"), GetMapId(Drone));
+			DroneJson->SetStringField(TEXT("type"), TEXT("searchlight"));
+			CNCompanion::SetInt(DroneJson, TEXT("x"), Location.X);
+			CNCompanion::SetInt(DroneJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(DroneJson, TEXT("z"), Location.Z);
+			CNCompanion::SetInt(DroneJson, TEXT("yaw"), Drone->GetActorRotation().Yaw);
+			DroneJson->SetStringField(TEXT("state"), State);
+			CNCompanion::SetInt(DroneJson, TEXT("cone"), HalfAngle);
+			CNCompanion::SetInt(DroneJson, TEXT("near"), Near);
+			CNCompanion::SetInt(DroneJson, TEXT("range"), Far);
+			const UCNWhisperOpsComponent* Ops = WhisperOps.Get();
+			DroneJson->SetBoolField(TEXT("pinged"), Ops && Ops->IsEnemyPinged(Drone));
+			EnemiesJson.Add(MakeShared<FJsonValueObject>(DroneJson));
+			AddPoint(Location);
+			bAnyDrone = true;
+		}
+
+		// Grid dip: only where there are drones that it blinds. dip = seconds until it starts, out = seconds left (0 = no limit).
+		const UCNSyncCycleSubsystem* Grid = bAnyDrone ? UCNSyncCycleSubsystem::Get(World) : nullptr;
+		if (Grid && (!Grid->IsPowered() || Grid->GetSecondsToDip() >= 0.0f))
+		{
+			const bool bPowered = Grid->IsPowered();
+			const double Seconds = bPowered ? Grid->GetSecondsToDip() : Grid->GetOutageSecondsLeft();
+			const TCHAR* Field = bPowered ? TEXT("dip") : TEXT("out");
+			const TSharedRef<FJsonObject> GridJson = MakeShared<FJsonObject>();
+			GridJson->SetNumberField(Field, FMath::RoundToDouble(Seconds * 10.0) / 10.0);
+			Root->SetObjectField(TEXT("grid"), GridJson);
 		}
 
 		for (TActorIterator<ABlastDoor> It(World); It; ++It)
