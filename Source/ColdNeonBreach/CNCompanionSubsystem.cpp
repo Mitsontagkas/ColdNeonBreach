@@ -2,6 +2,7 @@
 
 #include "CNCompanionSubsystem.h"
 #include "CNCompanionPage.h"
+#include "CNIdentifyComponent.h"
 #include "CNMessageSubsystem.h"
 #include "CNWhisperOpsComponent.h"
 #include "CNLogSubsystem.h"
@@ -1588,6 +1589,13 @@ bool UCNCompanionSubsystem::StartRemoteRoute(ATerminal* Terminal, FString& OutRe
 	if (Terminal->bIsHacked)
 	{
 		OutReason = TEXT("hacked");
+		return false;
+	}
+	const UCNIdentifyComponent* Identify = Terminal->FindComponentByClass<UCNIdentifyComponent>();
+	if (Identify && Identify->HasQuestions())
+	{
+		// S8: this one asks who is standing in front of it, so only Kaelen can hack it.
+		OutReason = TEXT("unavailable");
 		return false;
 	}
 	if (bHackActive)

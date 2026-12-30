@@ -13,6 +13,7 @@ class APlayerController;
 class AStateAIController;
 class UAudioComponent;
 class UBiometricsComponent;
+class UCNIdentifyComponent;
 class UCNSuspicionComponent;
 class USoundBase;
 
@@ -60,6 +61,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Interrogation")
 	void SubmitAnswer(int32 AnswerNumber);
 
+	/** S8: a terminal asks instead of an Enforcer. It gets the keys and uses OnInterrogationUpdated for the HUD. Null = done. */
+	void SetActiveIdentify(UCNIdentifyComponent* InIdentify);
+
 	// --- UTickableWorldSubsystem ---
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -85,6 +89,7 @@ private:
 	void StopCloseUp();
 
 	bool bActive = false;
+	TWeakObjectPtr<UCNIdentifyComponent> ActiveIdentify;
 
 	TWeakObjectPtr<UCNInterrogatorComponent> Interrogator;
 	TWeakObjectPtr<AStateAIController> InterrogatorAI;

@@ -234,8 +234,14 @@ public:
 	/** S10: Kaelen's prints on a terminal of this zone, set by ACNPrintWipe. 0 = wiped. */
 	void SetPendingPrints(float TraceAmount) { PendingPrints = FMath::Max(0.0f, TraceAmount); }
 
-	/** S10: at the next checkpoint the prints become Trace and raise the floor. Returns the amount, 0 = no prints. */
-	float ApplyPendingPrints();
+	/** S8: a terminal raised the alarm on Kaelen. Wiping the prints does not help against it. */
+	void SetPendingAlarmTrace(float TraceAmount) { PendingAlarmTrace = FMath::Max(0.0f, TraceAmount); }
+
+	/** At the next checkpoint the prints or the alarm, whichever is higher, become Trace and raise the floor. Returns the amount. */
+	float ApplyPendingTrace();
+
+	/** S8: no decay for this long. Repeated while a terminal scans Kaelen. */
+	void HoldTraceDecay(float Seconds) { TraceHoldLeft = FMath::Max(TraceHoldLeft, Seconds); }
 
 	UFUNCTION(BlueprintPure, Category = "Whisper")
 	bool IsEnemyPinged(const AActor* Enemy) const;
@@ -312,6 +318,8 @@ private:
 	float Trace = 0.0f;
 	float TraceFloor = 0.0f;
 	float PendingPrints = 0.0f;
+	float PendingAlarmTrace = 0.0f;
+	float TraceHoldLeft = 0.0f;
 	int32 LastBroadcastTrace = -1;
 	/** Seconds left in the reverse hack or blackout. */
 	float StateTimer = 0.0f;

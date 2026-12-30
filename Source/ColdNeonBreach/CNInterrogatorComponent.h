@@ -42,6 +42,12 @@ struct COLDNEONBREACH_API FCNInterrogationRow : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interrogation")
 	TObjectPtr<USoundBase> Voice3;
+
+	/**
+	 * The answers in a random order, so the key is not worth remembering after a retry. Always three entries, empty
+	 * ones have no answer. OutCorrect is the number of the right one, 0 = the row points to an empty answer.
+	 */
+	void GetShuffledAnswers(TArray<FText>& OutTexts, TArray<TObjectPtr<USoundBase>>& OutVoices, int32& OutCorrect) const;
 };
 
 /**

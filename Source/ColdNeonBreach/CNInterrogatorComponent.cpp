@@ -8,6 +8,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "Sound/SoundBase.h"
 #include "StateAIController.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonInterrogator"
@@ -27,6 +28,47 @@ namespace CNInterrogatorUtil
 
 	/** Longer than our tick interval, so the hold lasts until the next tick. */
 	constexpr float DecayHoldSeconds = 0.3f;
+}
+
+void FCNInterrogationRow::GetShuffledAnswers(TArray<FText>& OutTexts, TArray<TObjectPtr<USoundBase>>& OutVoices, int32& OutCorrect) const
+{
+	struct FShownAnswer
+	{
+		FText Text;
+		USoundBase* Voice = nullptr;
+		bool bCorrect = false;
+	};
+	TArray<FShownAnswer> Shown;
+	const FText* RowAnswers[] = { &Answer1, &Answer2, &Answer3 };
+	USoundBase* const RowVoices[] = { Voice1.Get(), Voice2.Get(), Voice3.Get() };
+	const int32 CorrectNumber = FMath::Clamp(CorrectAnswer, 1, 3);
+	for (int32 i = 0; i < 3; ++i)
+	{
+		if (RowAnswers[i]->IsEmpty()) continue;
+		FShownAnswer& Entry = Shown.AddDefaulted_GetRef();
+		Entry.Text = *RowAnswers[i];
+		Entry.Voice = RowVoices[i];
+		Entry.bCorrect = (i + 1 == CorrectNumber);
+	}
+	for (int32 i = Shown.Num() - 1; i > 0; --i)
+	{
+		Shown.Swap(i, FMath::RandRange(0, i));
+	}
+
+	OutTexts.Reset();
+	OutVoices.Reset();
+	OutCorrect = 0;
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const bool bExists = Shown.IsValidIndex(i);
+		OutTexts.Add(bExists ? Shown[i].Text : FText::GetEmpty());
+		OutVoices.Add(bExists ? Shown[i].Voice : nullptr);
+		if (bExists && Shown[i].bCorrect) OutCorrect = i + 1;
+	}
+	if (OutCorrect == 0)
+	{
+		UE_LOG(LogCNAI, Warning, TEXT("Interrogation: question '%s' points to an empty answer, nobody can pass it"), *Question.ToString());
+	}
 }
 
 UCNInterrogatorComponent::UCNInterrogatorComponent()
