@@ -15,6 +15,7 @@
 //   or 409 {"error":"looped|off|blackout|reverse"} = NO SIGNAL. Map cameras carry "name".
 //   /map "enemies" of type "searchlight" are drones (S4): "near" = dark ground under them, state "off" = blind.
 //   /map "grid" (only with drones): {dip} seconds until the grid drops, or {out} seconds until it is back (0 = no limit).
+//   /map carries only what the phone needs to draw Kaelen's floor: "z" on every entry and "walls" [x, y, half x, half y, yaw] that cross his height.
 //   /state whisper.scan {pct, limit, hold, code} (S8): a terminal scans Kaelen. The code goes to POST /ability?name=counter and holds the Trace.
 
 namespace
@@ -105,9 +106,9 @@ svg.shake{animation:shk .25s}
 #trFill.hot{background:var(--red)}
 #trVal{width:44px;text-align:right;color:var(--ink);font-weight:700}
 #trVal.hot{color:var(--red)}
-#abil{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ab{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:11px 10px;font-size:13px;text-align:left;letter-spacing:.16em}
-.ab small{font-size:10px;color:var(--ash);letter-spacing:.12em;font-weight:400}
+#abil{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.ab{display:flex;flex-direction:column;align-items:flex-start;gap:5px;justify-content:space-between;padding:8px 6px;font-size:11px;text-align:left;letter-spacing:.04em}
+.ab small{font-size:10px;color:var(--ash);letter-spacing:0;white-space:nowrap;font-weight:400}
 .ab:disabled{border-color:var(--dim);color:var(--dim)}
 .ab:disabled small{color:var(--dim)}
 .ab:active:not(:disabled),#mapCancel:active{background:var(--ink);color:var(--bg)}
@@ -116,9 +117,11 @@ svg.shake{animation:shk .25s}
 #mapBox{display:none;flex:1 1 0;min-height:150px;flex-direction:column;border:1px solid var(--line);background:#0e0e0c}
 #mapBox.show{display:flex}
 #mapBox.armed{border-color:var(--ink)}
-#mapHead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;letter-spacing:.2em;color:var(--dim);padding:4px 8px;border-bottom:1px solid var(--line);min-height:27px}
+#mapHead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;letter-spacing:.1em;color:var(--ash);padding:4px 8px;border-bottom:1px solid var(--line);min-height:27px}
 #mapBox.armed #mapHead{color:var(--ink);font-weight:700}
-#mapCancel{display:none;font-size:10px;padding:3px 8px;border-color:var(--dim);color:var(--ash)}
+#mapCancel,#mapRange{font-size:10px;padding:3px 8px;border-color:var(--dim);color:var(--ash)}
+#mapCancel{display:none}
+#mapRange{margin-left:auto}
 #mapBox.armed #mapCancel{display:block}
 #dip{display:none;align-items:center;gap:10px;padding:5px 8px;font-size:12px;letter-spacing:.15em;color:var(--ash);border-bottom:1px solid var(--line)}
 #dip.show{display:flex}
@@ -132,7 +135,11 @@ svg.shake{animation:shk .25s}
 #dip.out #dipTxt{flex:1}
 #map{flex:1 1 0;width:100%;min-height:0;display:block;touch-action:none}
 #map line,#map path,#map rect,#map circle,#map polygon{vector-effect:non-scaling-stroke}
-#map .grid line{stroke:#1c1b17;stroke-width:1}
+#map .walls rect{fill:#24231d;stroke:#3b3930;stroke-width:1}
+#map .faint{opacity:.22}
+#map .halo{fill:rgba(233,228,214,.16)}
+#map .edge{fill:var(--ink)}
+#map .edge.red{fill:var(--red)}
 #map .hide{fill:none;stroke:var(--dim);stroke-width:1}
 #map .hide.busy{fill:var(--dim)}
 #map .door{stroke:var(--ink);stroke-width:3;stroke-linecap:square}
@@ -140,6 +147,7 @@ svg.shake{animation:shk .25s}
 #map .term{fill:var(--ink)}
 #map .term.done{fill:none;stroke:var(--dim);stroke-width:1}
 #map .cone{fill:rgba(233,228,214,.05);stroke:rgba(233,228,214,.22);stroke-width:1}
+#map .cone.eye.sweep{fill:none;stroke-dasharray:3 4}
 #map .cone.suspicious{fill:rgba(233,228,214,.13);stroke:var(--ink)}
 #map .cone.search{stroke:var(--red);stroke-dasharray:4 3}
 #map .cone.alert{fill:rgba(179,36,28,.24);stroke:var(--red)}
@@ -162,7 +170,7 @@ svg.shake{animation:shk .25s}
 #map text{fill:var(--ash);font-family:inherit;font-weight:700;letter-spacing:.1em}
 #map text.red{fill:var(--red)}
 #noOps{display:none}
-#feed{margin-top:auto;font-size:11px;letter-spacing:.1em;color:var(--dim);line-height:1.75;border-top:1px solid var(--line);padding-top:8px;height:8.2em;overflow:hidden;flex:none}
+#feed{margin-top:auto;font-size:11px;letter-spacing:.1em;color:var(--dim);line-height:1.75;border-top:1px solid var(--line);padding-top:8px;height:5em;overflow:hidden;flex:none}
 #feed div:first-child{color:var(--ash)}
 #feed div.warn{color:var(--red)}
 #abort{display:none;align-self:center;padding:8px 18px;font-size:12px;border-color:var(--red);color:var(--red)}
@@ -282,7 +290,7 @@ footer{text-align:center;font-size:10px;letter-spacing:.3em;color:var(--dim);pad
   <button id="lgBtn"><span>ENCRYPTED SHARDS</span><span id="lgBadge"></span></button>
   <div class="row" id="trRow"><span>TRACE</span><div class="bar"><div id="trFill"></div></div><span id="trVal">0</span></div>
   <div id="abil"></div>
-  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapCancel">CANCEL</button></div><div id="dip"><span id="dipTxt"></span><div class="bar"><div id="dipFill"></div></div><b id="dipSec"></b></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
+  <div id="mapBox"><div id="mapHead"><span id="mapHint">SCHEMATIC // LIVE</span><button id="mapRange">ZONE</button><button id="mapCancel">CANCEL</button></div><div id="dip"><span id="dipTxt"></span><div class="bar"><div id="dipFill"></div></div><b id="dipSec"></b></div><svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg></div>
   <div id="noOps" class="sub">AWAITING TERMINAL BREACH...<br>KEEP THIS SCREEN OPEN.<br>THE MINISTRY IS LISTENING.</div>
   <div id="feed"></div>
  </section>
@@ -589,7 +597,7 @@ function drawOps(s){
  w.abilities.forEach(function(a,i){
   var b=box.children[i];if(!b){return}
   b.children[0].textContent=a.label;
-  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"RECHARGE "+a.left.toFixed(1)+"S":"TRACE +"+a.cost);
+  b.children[1].textContent=!a.on?"OFFLINE":(a.left>0?"WAIT "+Math.ceil(a.left)+"S":"TRACE +"+a.cost);
   b.disabled=!a.on||a.left>0;
  });
 }
@@ -737,8 +745,8 @@ var PICKTXT={enemy:"TAP AN ENEMY",terminal:"TAP A TERMINAL",camera:"TAP A CAMERA
 function armUi(){
  Array.prototype.forEach.call($("abil").children,function(b){b.classList.toggle("armed",!!armed&&b.getAttribute("data-n")===armed.name)});
  $("mapBox").classList.toggle("armed",!!armed);
- var t=map&&map.cameras&&map.cameras.length?"SCHEMATIC // TAP A CAMERA TO WATCH":"SCHEMATIC // LIVE";
- if(armed){t=armed.label+" // "+(PICKTXT[armed.target]||"TAP THE MAP");if(map&&armed.target!=="point"&&!targets(armed).length){t=armed.label+" // NO VALID TARGETS"}}
+ var t=map&&(map.cameras||[]).some(onFloor)?"TAP A CAMERA TO WATCH":"SCHEMATIC // LIVE";
+ if(armed){t=PICKTXT[armed.target]||"TAP THE MAP";if(map&&armed.target!=="point"&&!targets(armed).length){t="NO TARGETS ON HIS FLOOR"}}
  $("mapHint").textContent=t;
 }
 
@@ -747,7 +755,7 @@ function targets(a){
  if(a.target==="enemy"){(m.enemies||[]).forEach(function(e){if(e.state!=="down"){out.push(e)}})}
  else if(a.target==="terminal"){(m.terminals||[]).forEach(function(t){if(!t.hacked){out.push(t)}})}
  else if(a.target==="camera"){(m.cameras||[]).forEach(function(c){if(c.state!=="off"&&c.state!=="looped"){out.push(c)}})}
- return out;
+ return out.filter(onFloor);
 }
 
 function mapOn(){return !!(last&&last.whisper)&&$("sIdle").classList.contains("show")&&!document.hidden}
@@ -783,52 +791,82 @@ function wedge(o,cls,g){
 }
 function label(x,y,txt,cls,g){var t=el("text",{x:x,y:y,"font-size":9*mapU,"class":cls||""},g);t.textContent=txt}
 
+)CNHTML",
+R"CNHTML(/* The map: NEAR = the ground around Kaelen, ZONE = everything on his floor. Zones lie above each other, so
+   anything on another floor stays out. mapEdge: where the arrow of an off-screen target is, so it can be tapped. */
+var NEARV=1900,FLOORZ=600,CAMUP=1300,mapWide=false,mapEdge={};
+function onFloor(o){
+ var p=map&&map.player;if(!p||o.z===undefined){return true}
+ var dz=o.z-p.z;return dz>=-FLOORZ&&dz<=(o.det===undefined?FLOORZ:CAMUP);
+}
+function zoneBox(m){
+ var b=null;
+ function add(x,y,hx,hy){if(!b){b=[x-hx,y-hy,x+hx,y+hy];return}b=[Math.min(b[0],x-hx),Math.min(b[1],y-hy),Math.max(b[2],x+hx),Math.max(b[3],y+hy)]}
+ (m.walls||[]).forEach(function(w){var a=w[4]*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));add(w[0],w[1],w[2]*c+w[3]*s,w[2]*s+w[3]*c)});
+ if(b&&m.player){add(m.player.x,m.player.y,300,300)}
+ return b||m.bounds;
+}
 function drawMap(){
  var svg=$("map"),m=map;
  if(!mapOn()){return}
- svg.innerHTML="";
+ svg.innerHTML="";mapEdge={};
  if(!m||!m.bounds||m.bounds.length<4){svg.removeAttribute("viewBox");return}
- var bd=m.bounds,vx=bd[1],vy=-bd[2],vw=Math.max(1,bd[3]-bd[1]),vh=Math.max(1,bd[2]-bd[0]);
+ var rc=svg.getBoundingClientRect(),rw=Math.max(1,rc.width),rh=Math.max(1,rc.height),pl=m.player,wide=mapWide||!pl,vx,vy,vw,vh;
+ if(wide){var bd=zoneBox(m);vx=bd[1];vy=-bd[2];vw=Math.max(1,bd[3]-bd[1]);vh=Math.max(1,bd[2]-bd[0])}
+ else{var c0=P(pl.x,pl.y);vh=2*NEARV;vw=vh*rw/rh;vx=c0[0]-vw/2;vy=c0[1]-vh/2}
  svg.setAttribute("viewBox",vx+" "+vy+" "+vw+" "+vh);
- var rc=svg.getBoundingClientRect(),u=Math.max(vw/Math.max(1,rc.width),vh/Math.max(1,rc.height));mapU=u;
- var g=el("g",{"class":"grid"},svg),step=250;while(vw/step>10||vh/step>10){step*=2}
- for(var gx=Math.ceil(vx/step)*step;gx<vx+vw;gx+=step){el("line",{x1:gx,y1:vy-vh,x2:gx,y2:vy+2*vh},g)}
- for(var gy=Math.ceil(vy/step)*step;gy<vy+vh;gy+=step){el("line",{x1:vx-vw,y1:gy,x2:vx+2*vw,y2:gy},g)}
- var cones=el("g",{},svg),marks=el("g",{},svg);
- (m.hides||[]).forEach(function(h){var p=P(h.x,h.y);el("rect",{"class":"hide"+(h.busy?" busy":""),x:p[0]-5*u,y:p[1]-5*u,width:10*u,height:10*u},marks)});
- (m.doors||[]).forEach(function(d){var p=P(d.x,d.y),q=dir(d.yaw+90),l=12*u;el("line",{"class":"door"+(d.open?" open":""),x1:p[0]-q[0]*l,y1:p[1]-q[1]*l,x2:p[0]+q[0]*l,y2:p[1]+q[1]*l},marks)});
- (m.terminals||[]).forEach(function(t){var p=P(t.x,t.y),s=5*u;el("polygon",{"class":"term"+(t.hacked?" done":""),points:p[0]+","+(p[1]-s)+" "+(p[0]+s)+","+p[1]+" "+p[0]+","+(p[1]+s)+" "+(p[0]-s)+","+p[1]},marks)});
- (m.cameras||[]).forEach(function(c){
-  var p=P(c.x,c.y);wedge(c,c.state,cones);
-  el("rect",{"class":"cam "+c.state,x:p[0]-4*u,y:p[1]-4*u,width:8*u,height:8*u},marks);
-  if(c.state==="looped"){label(p[0]+7*u,p[1]-6*u,"LOOP "+Math.ceil(c.left||0),"",marks)}
-  else if(c.state==="suspicious"){label(p[0]+7*u,p[1]-6*u,(c.det||0)+"%","",marks)}
-  else if(c.state==="alert"){label(p[0]+7*u,p[1]-6*u,"ALARM","red",marks)}
-  else{label(p[0]+7*u,p[1]-6*u,c.name||"","",marks)}
-  if(c.id===CAM.id){el("circle",{"class":"tgt",cx:p[0],cy:p[1],r:12*u},marks)}
+ var u=Math.max(vw/rw,vh/rh);mapU=u;
+ var walls=el("g",{"class":"walls"},svg),cones=el("g",{},svg),marks=el("g",{},svg),top=el("g",{},svg);
+ (m.walls||[]).forEach(function(w){var p=P(w[0],w[1]);el("rect",{x:p[0]-w[3],y:p[1]-w[2],width:2*w[3],height:2*w[2],transform:"rotate("+w[4]+" "+p[0]+" "+p[1]+")"},walls)});
+ /* While an ability is armed, only its targets stay bright. */
+ var aim=!!armed&&armed.target!=="point",tg=aim?targets(armed):[];
+ function lit(o){return !aim||tg.indexOf(o)>=0}
+ function grp(o){return el("g",{"class":lit(o)?"":"faint"},marks)}
+ function on(list){return (list||[]).filter(onFloor)}
+ if(!wide){on(m.hides).forEach(function(h){var p=P(h.x,h.y);el("rect",{"class":"hide"+(h.busy?" busy":""),x:p[0]-5*u,y:p[1]-5*u,width:10*u,height:10*u},grp(h))})}
+ on(m.doors).forEach(function(d){var p=P(d.x,d.y),q=dir(d.yaw+90),l=wide?10*u:Math.max(10*u,200);el("line",{"class":"door"+(d.open?" open":""),x1:p[0]-q[0]*l,y1:p[1]-q[1]*l,x2:p[0]+q[0]*l,y2:p[1]+q[1]*l},grp(d))});
+ on(m.terminals).forEach(function(t){if(t.hacked){return}var p=P(t.x,t.y),s=6*u;el("polygon",{"class":"term",points:p[0]+","+(p[1]-s)+" "+(p[0]+s)+","+p[1]+" "+p[0]+","+(p[1]+s)+" "+(p[0]-s)+","+p[1]},grp(t))});
+ on(m.cameras).forEach(function(c){
+  var p=P(c.x,c.y),f=lit(c),g=grp(c),hot=c.state==="alert"||c.state==="suspicious",t=(c.name||"").replace(/^CAM-/,"");
+  if(c.state!=="off"&&(!wide||hot)){wedge(c,"eye "+c.state+(f?"":" faint"),cones)}
+  el("rect",{"class":"cam "+c.state,x:p[0]-5*u,y:p[1]-5*u,width:10*u,height:10*u},g);
+  if(c.state==="looped"){t="LOOP "+Math.ceil(c.left||0)}else if(c.state==="suspicious"){t=(c.det||0)+"%"}else if(c.state==="alert"){t="ALARM"}else if(wide&&!(aim&&f)){t=""}
+  if(t){label(p[0]+9*u,p[1]+4*u,t,c.state==="alert"?"red":"",g)}
+  if(c.id===CAM.id){el("circle",{"class":"tgt",cx:p[0],cy:p[1],r:12*u},g)}
  });
- (m.enemies||[]).forEach(function(e){
-  var p=P(e.x,e.y),d=dir(e.yaw),n=[-d[1],d[0]];
-)CNHTML",
-R"CNHTML(  if(e.state!=="down"&&e.state!=="off"){wedge(e,e.state,cones)}
+ on(m.enemies).forEach(function(e){
+  var p=P(e.x,e.y),d=dir(e.yaw),n=[-d[1],d[0]],g=grp(e);
+  if(e.state!=="down"&&e.state!=="off"&&(!wide||e.state!=="patrol")){wedge(e,e.state+(lit(e)?"":" faint"),cones)}
   if(e.type==="searchlight"){
-   var a=6*u;[[1,1],[1,-1]].forEach(function(k){el("line",{"class":"drone "+e.state,x1:p[0]-a*k[0],y1:p[1]-a*k[1],x2:p[0]+a*k[0],y2:p[1]+a*k[1]},marks)});
-   el("circle",{"class":"drone "+e.state,cx:p[0],cy:p[1],r:4*u},marks);
-   if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:13*u},marks)}
-   return;
+   var a=7*u;[[1,1],[1,-1]].forEach(function(k){el("line",{"class":"drone "+e.state,x1:p[0]-a*k[0],y1:p[1]-a*k[1],x2:p[0]+a*k[0],y2:p[1]+a*k[1]},g)});
+   el("circle",{"class":"drone "+e.state,cx:p[0],cy:p[1],r:5*u},g);
+  }else{
+   var tip=[p[0]+d[0]*11*u,p[1]+d[1]*11*u],l=[p[0]-d[0]*6*u+n[0]*7*u,p[1]-d[1]*6*u+n[1]*7*u],r=[p[0]-d[0]*6*u-n[0]*7*u,p[1]-d[1]*6*u-n[1]*7*u];
+   el("polygon",{"class":"foe "+e.state,points:tip.join(",")+" "+l.join(",")+" "+r.join(",")},g);
   }
-  var tip=[p[0]+d[0]*9*u,p[1]+d[1]*9*u],l=[p[0]-d[0]*5*u+n[0]*6*u,p[1]-d[1]*5*u+n[1]*6*u],r=[p[0]-d[0]*5*u-n[0]*6*u,p[1]-d[1]*5*u-n[1]*6*u];
-  el("polygon",{"class":"foe "+e.state,points:tip.join(",")+" "+l.join(",")+" "+r.join(",")},marks);
-  if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:13*u},marks)}
+  if(e.pinged){el("circle",{"class":"ping",cx:p[0],cy:p[1],r:15*u},g)}
  });
- if(m.player){
-  var pp=P(m.player.x,m.player.y),hd=dir(m.player.yaw);
-  el("line",{"class":"head",x1:pp[0],y1:pp[1],x2:pp[0]+hd[0]*13*u,y2:pp[1]+hd[1]*13*u},marks);
-  el("circle",{"class":"me"+(m.player.hidden?" hid":""),cx:pp[0],cy:pp[1],r:5*u},marks);
-  label(pp[0]+8*u,pp[1]+12*u,"K","",marks);
+ if(pl){
+  var pp=P(pl.x,pl.y),hd=dir(pl.yaw);
+  el("circle",{"class":"halo",cx:pp[0],cy:pp[1],r:11*u},top);
+  el("line",{"class":"head",x1:pp[0],y1:pp[1],x2:pp[0]+hd[0]*16*u,y2:pp[1]+hd[1]*16*u},top);
+  el("circle",{"class":"me"+(pl.hidden?" hid":""),cx:pp[0],cy:pp[1],r:6*u},top);
  }
- if(armed){targets(armed).forEach(function(o){var p=P(o.x,o.y);el("circle",{"class":"tgt",cx:p[0],cy:p[1],r:15*u},marks)})}
- if(tapMark&&Date.now()-tapMark.t<1200){var tp=P(tapMark.x,tapMark.y),k=9*u;el("line",{"class":"mark",x1:tp[0]-k,y1:tp[1],x2:tp[0]+k,y2:tp[1]},marks);el("line",{"class":"mark",x1:tp[0],y1:tp[1]-k,x2:tp[0],y2:tp[1]+k},marks)}
+ tg.forEach(function(o){var p=P(o.x,o.y);el("circle",{"class":"tgt",cx:p[0],cy:p[1],r:16*u},top)});
+ if(!wide){on((m.enemies||[]).concat(m.cameras||[],aim?tg:[])).forEach(function(o){
+  var red=o.state==="alert"||o.state==="search";if(red||tg.indexOf(o)>=0){edge(o,red,vx,vy,vw,vh,u,top)}
+ })}
+ if(tapMark&&Date.now()-tapMark.t<1200){var tp=P(tapMark.x,tapMark.y),k=9*u;el("line",{"class":"mark",x1:tp[0]-k,y1:tp[1],x2:tp[0]+k,y2:tp[1]},top);el("line",{"class":"mark",x1:tp[0],y1:tp[1]-k,x2:tp[0],y2:tp[1]+k},top)}
+}
+
+/* Off the screen: an arrow on the border with the distance in metres. Only for who hunts Kaelen and for the armed ability's targets. */
+function edge(o,red,vx,vy,vw,vh,u,g){
+ var p=P(o.x,o.y);if(mapEdge[o.id]||(p[0]>vx&&p[0]<vx+vw&&p[1]>vy&&p[1]<vy+vh)){return}
+ var dx=p[0]-vx-vw/2,dy=p[1]-vy-vh/2,L=Math.sqrt(dx*dx+dy*dy),a=dx/L,b=dy/L;
+ var k=Math.min((vw/2-11*u)/Math.max(1e-6,Math.abs(a)),(vh/2-11*u)/Math.max(1e-6,Math.abs(b))),x=vx+vw/2+a*k,y=vy+vh/2+b*k;
+ mapEdge[o.id]={x:-y,y:x};
+ el("polygon",{"class":"edge"+(red?" red":""),points:[[x+a*8*u,y+b*8*u],[x-a*4*u-b*7*u,y-b*4*u+a*7*u],[x-a*4*u+b*7*u,y-b*4*u-a*7*u]].map(function(v){return v.join(",")}).join(" ")},g);
+ var t=el("text",{x:x-a*20*u,y:y-b*15*u+3*u,"font-size":9*u,"text-anchor":"middle","class":red?"red":""},g);t.textContent=Math.round(L/100)+"M";
 }
 
 function mapTap(ev){
@@ -837,7 +875,7 @@ function mapTap(ev){
   var cs=$("map"),cm=cs.getScreenCTM();if(!cm){return}
   var cp=cs.createSVGPoint();cp.x=ev.clientX;cp.y=ev.clientY;
   var cq=cp.matrixTransform(cm.inverse()),cx=-cq.y,cy=cq.x,cb=null,cd=Infinity,cl=32*mapU;
-  (map.cameras||[]).forEach(function(c){var dx=c.x-cx,dy=c.y-cy,d=dx*dx+dy*dy;if(d<cd){cd=d;cb=c}});
+  (map.cameras||[]).filter(onFloor).forEach(function(c){var dx=c.x-cx,dy=c.y-cy,d=dx*dx+dy*dy;if(d<cd){cd=d;cb=c}});
   if(cb&&cd<=cl*cl){ev.preventDefault();camOpen(cb)}
   return;
  }
@@ -847,7 +885,7 @@ function mapTap(ev){
  var q=pt.matrixTransform(ctm.inverse()),wx=-q.y,wy=q.x,a=armed;
  if(a.target==="point"){tapMark={x:wx,y:wy,t:Date.now()};disarm();send(a.name,"&x="+Math.round(wx)+"&y="+Math.round(wy));return}
  var best=null,bd=Infinity;
- targets(a).forEach(function(o){var dx=o.x-wx,dy=o.y-wy,d=dx*dx+dy*dy;if(d<bd){bd=d;best=o}});
+ targets(a).forEach(function(o){var h=mapEdge[o.id]||o,dx=h.x-wx,dy=h.y-wy,d=dx*dx+dy*dy;if(d<bd){bd=d;best=o}});
  var lim=32*mapU;
  if(!best||bd>lim*lim){toast("NO TARGET THERE",true);return}
  disarm();send(a.name,"&target="+best.id);
@@ -1005,6 +1043,7 @@ $("lgSend").addEventListener("click",lgSend);
 $("camClose").addEventListener("click",camShut);
 $("camLoop").addEventListener("click",function(){if(CAM.id<0){return}var a=camLoopAb();if(a&&a.on&&!(a.left>0)){send("loop","&target="+CAM.id)}});
 $("map").addEventListener("pointerdown",mapTap);
+$("mapRange").addEventListener("click",function(){mapWide=!mapWide;$("mapRange").textContent=mapWide?"NEAR":"ZONE";drawMap()});
 setInterval(pollMap,200);
 window.addEventListener("resize",drawMap);
 $("abort").addEventListener("click",function(){send("abort","")});

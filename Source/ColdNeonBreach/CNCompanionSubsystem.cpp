@@ -32,6 +32,9 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
@@ -74,6 +77,16 @@ namespace CNCompanion
 	/** Margin around everything seen on the map, in cm. */
 	constexpr double MapBoundsPadding = 500.0;
 
+	/** Static meshes with this actor tag are drawn as walls. The greybox scripts set it (TAG in greybox_common.py). */
+	static const TCHAR* MapWallTag = TEXT("CN_Greybox");
+
+	/** A wall is at least this tall (leaves out floors, ceilings and steps) and this long (leaves out masts), in cm. */
+	constexpr double MapWallMinHeight = 100.0;
+	constexpr double MapWallMinLength = 60.0;
+
+	/** The most walls one /map answer carries. */
+	constexpr int32 MapMaxWalls = 400;
+
 	/** Ability names: lower-case letters, digits and '_', 1-24 chars. */
 	static bool IsValidAbilityName(const FString& Name)
 	{
@@ -100,6 +113,42 @@ namespace CNCompanion
 	static FString CleanMapName(const UWorld* World)
 	{
 		return World ? UWorld::RemovePIEPrefix(World->GetMapName()) : FString();
+	}
+
+	/**
+	 * Walls that cross height Z, seen from above: [x, y, half size x, half size y, yaw] each, in cm and degrees.
+	 * Only Kaelen's floor goes out, so the zones above and below him do not cover each other.
+	 */
+	static TArray<TSharedPtr<FJsonValue>> BuildMapWalls(UWorld* World, double Z)
+	{
+		TArray<TSharedPtr<FJsonValue>> Walls;
+		const FName WallTag(MapWallTag);
+		for (TActorIterator<AStaticMeshActor> It(World); It && Walls.Num() < MapMaxWalls; ++It)
+		{
+			if (!It->ActorHasTag(WallTag)) continue;
+
+			const UStaticMeshComponent* MeshComponent = It->GetStaticMeshComponent();
+			const UStaticMesh* Mesh = MeshComponent ? MeshComponent->GetStaticMesh() : nullptr;
+			if (!Mesh) continue;
+
+			const FTransform& Transform = MeshComponent->GetComponentTransform();
+			const FRotator Rotation = Transform.Rotator();
+			if (FMath::Abs(Rotation.Pitch) > 1.0 || FMath::Abs(Rotation.Roll) > 1.0) continue; // ramps and stairs
+
+			const FBoxSphereBounds Bounds = Mesh->GetBounds();
+			const FVector Half = Bounds.BoxExtent * Transform.GetScale3D().GetAbs();
+			const FVector Center = Transform.TransformPosition(Bounds.Origin);
+			if (Half.Z * 2.0 < MapWallMinHeight || FMath::Max(Half.X, Half.Y) * 2.0 < MapWallMinLength) continue;
+			if (FMath::Abs(Center.Z - Z) > Half.Z) continue;
+
+			TArray<TSharedPtr<FJsonValue>> Wall;
+			for (const double Value : { Center.X, Center.Y, Half.X, Half.Y, Rotation.Yaw })
+			{
+				Wall.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(Value)));
+			}
+			Walls.Add(MakeShared<FJsonValueArray>(Wall));
+		}
+		return Walls;
 	}
 
 	/** Strict integer parse for query values ("12", "-340"). */
@@ -1519,6 +1568,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			DoorJson->SetNumberField(TEXT("id"), GetMapId(Door));
 			CNCompanion::SetInt(DoorJson, TEXT("x"), Location.X);
 			CNCompanion::SetInt(DoorJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(DoorJson, TEXT("z"), Location.Z);
 			CNCompanion::SetInt(DoorJson, TEXT("yaw"), Door->GetActorRotation().Yaw);
 			DoorJson->SetBoolField(TEXT("open"), Door->bIsUnlocked);
 			DoorsJson.Add(MakeShared<FJsonValueObject>(DoorJson));
@@ -1533,6 +1583,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			TerminalJson->SetNumberField(TEXT("id"), GetMapId(Terminal));
 			CNCompanion::SetInt(TerminalJson, TEXT("x"), Location.X);
 			CNCompanion::SetInt(TerminalJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(TerminalJson, TEXT("z"), Location.Z);
 			TerminalJson->SetBoolField(TEXT("hacked"), Terminal->bIsHacked);
 			TerminalJson->SetNumberField(TEXT("door"), GetMapId(Terminal->LinkedDoor));
 			TerminalsJson.Add(MakeShared<FJsonValueObject>(TerminalJson));
@@ -1550,6 +1601,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			HideJson->SetNumberField(TEXT("id"), GetMapId(Spot));
 			CNCompanion::SetInt(HideJson, TEXT("x"), Location.X);
 			CNCompanion::SetInt(HideJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(HideJson, TEXT("z"), Location.Z);
 			HideJson->SetBoolField(TEXT("busy"), bBusy);
 			HidesJson.Add(MakeShared<FJsonValueObject>(HideJson));
 			AddPoint(Location);
@@ -1566,6 +1618,7 @@ FString UCNCompanionSubsystem::BuildMapJson()
 			CameraJson->SetStringField(TEXT("name"), Camera->CameraName.IsEmpty() ? FString::Printf(TEXT("CAM-%d"), CameraId) : Camera->CameraName);
 			CNCompanion::SetInt(CameraJson, TEXT("x"), Location.X);
 			CNCompanion::SetInt(CameraJson, TEXT("y"), Location.Y);
+			CNCompanion::SetInt(CameraJson, TEXT("z"), Location.Z);
 			CNCompanion::SetInt(CameraJson, TEXT("yaw"), Camera->GetViewYaw());
 			CNCompanion::SetInt(CameraJson, TEXT("cone"), Camera->ViewHalfAngle);
 			CNCompanion::SetInt(CameraJson, TEXT("range"), Camera->ViewDistance);
@@ -1587,6 +1640,10 @@ FString UCNCompanionSubsystem::BuildMapJson()
 	Root->SetArrayField(TEXT("terminals"), TerminalsJson);
 	Root->SetArrayField(TEXT("hides"), HidesJson);
 	Root->SetArrayField(TEXT("cameras"), CamerasJson);
+
+	Root->SetArrayField(TEXT("walls"), World && Player
+		? CNCompanion::BuildMapWalls(World, Player->GetActorLocation().Z)
+		: TArray<TSharedPtr<FJsonValue>>());
 
 	// Grow-only bounds (padded) so the phone can scale the map without it jumping around.
 	TArray<TSharedPtr<FJsonValue>> BoundsJson;
