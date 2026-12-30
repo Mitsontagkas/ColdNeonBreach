@@ -70,7 +70,7 @@ namespace CNLogUtil
 
 	static FAutoConsoleCommandWithWorldAndArgs CmdGive(
 		TEXT("CN.Logs.Give"),
-		TEXT("Finds a DT_Logs row as if picked up. Usage: CN.Logs.Give <RowName>  (table: /Game/DataT/DT_Logs)"),
+		TEXT("Finds a DT_Logs row as if picked up. Usage: CN.Logs.Give <RowName>, or All  (table: /Game/DataT/DT_Logs)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			UCNLogSubsystem* Logs = FromWorld(World);
@@ -79,6 +79,14 @@ namespace CNLogUtil
 			if (!Handle.DataTable)
 			{
 				UE_LOG(LogCNLogs, Warning, TEXT("CN.Logs.Give: no table at %s"), DefaultLogTablePath);
+				return;
+			}
+			if (Args[0].Equals(TEXT("All"), ESearchCase::IgnoreCase))
+			{
+				for (const FName& RowName : Handle.DataTable->GetRowNames())
+				{
+					Logs->DiscoverLog(MakeDefaultHandle(RowName.ToString()));
+				}
 				return;
 			}
 			const bool bAdded = Logs->DiscoverLog(Handle);
@@ -269,6 +277,7 @@ bool UCNLogSubsystem::DiscoverLog(FDataTableRowHandle Log)
 	Entry.AutoDecryptLeft = Row->bEncrypted ? Row->AutoDecryptSeconds : 0.0f;
 
 	const int32 Id = Entries.Add(Entry);
+	Entries[Id].Id = Id;
 	Puzzles.Add(Row->bEncrypted ? BuildPuzzle(Log.RowName, *Row) : FPuzzle());
 	Changed();
 
@@ -278,7 +287,7 @@ bool UCNLogSubsystem::DiscoverLog(FDataTableRowHandle Log)
 	if (!Row->bEncrypted)
 	{
 		UCNMessageSubsystem::SendHUD(GetGameInstance(),
-			FText::Format(LOCTEXT("LogOpen", "LOG ARCHIVED // {0}"), Row->Title), ECNMessageSeverity::Info, 4.0f);
+			FText::Format(LOCTEXT("LogOpen", "LOG ARCHIVED // {0} // [I] CODEX"), Row->Title), ECNMessageSeverity::Info, 4.0f);
 		OnLogAddedToCodex.Broadcast(Entries[Id]);
 		return true;
 	}
@@ -326,6 +335,22 @@ FText UCNLogSubsystem::GetReadableBody(const FCNLogEntry& Log)
 {
 	FCNLogRow Row;
 	return GetLogRow(Log, Row) ? FText::FromString(StripBrackets(Row.Body.ToString())) : FText::GetEmpty();
+}
+
+int32 UCNLogSubsystem::GetUnreadCount() const
+{
+	int32 Count = 0;
+	for (const FCNLogEntry& Entry : Entries)
+	{
+		if (Entry.State == ECNLogState::InCodex && !Entry.bRead) ++Count;
+	}
+	return Count;
+}
+
+void UCNLogSubsystem::MarkRead(int32 Id)
+{
+	// Only the PC shows this, so the phone revision stays as it is.
+	if (Entries.IsValidIndex(Id) && Entries[Id].State == ECNLogState::InCodex) Entries[Id].bRead = true;
 }
 
 void UCNLogSubsystem::ResetLogs()
@@ -548,7 +573,7 @@ void UCNLogSubsystem::AddToCodex(int32 Id)
 
 	UE_LOG(LogCNLogs, Log, TEXT("Logs: %s added to Kaelen's Codex"), *Entries[Id].RowName.ToString());
 	UCNMessageSubsystem::SendHUD(GetGameInstance(),
-		FText::Format(LOCTEXT("LogSent", "WHISPER SENT A LOG // {0}"), Row->Title), ECNMessageSeverity::Success, 5.0f);
+		FText::Format(LOCTEXT("LogSent", "WHISPER SENT A LOG // {0} // [I] CODEX"), Row->Title), ECNMessageSeverity::Success, 5.0f);
 	Push(TEXT("log_sent"), Row->Title.ToString());
 	OnLogAddedToCodex.Broadcast(Entries[Id]);
 }

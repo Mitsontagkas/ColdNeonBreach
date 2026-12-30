@@ -10,6 +10,7 @@
 #include "CNLogSubsystem.generated.h"
 
 class UCNWhisperOpsComponent;
+class USoundBase;
 
 /** What a log is for (GDD 12.4b). */
 UENUM(BlueprintType)
@@ -83,6 +84,10 @@ struct COLDNEONBREACH_API FCNLogRow : public FTableRowBase
 	/** No phone linked: the AI Whisper decrypts it after this many seconds and reads it on the radio. 0 = never. [TUNE] */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Encryption", meta = (ClampMin = "0", EditCondition = "bEncrypted"))
 	float AutoDecryptSeconds = 30.0f;
+
+	/** Optional recording, played from Kaelen's Codex. Set it in the DataTable: a CSV reimport clears it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Codex")
+	TObjectPtr<USoundBase> Voice = nullptr;
 };
 
 /** A log the player has found. */
@@ -111,6 +116,14 @@ struct COLDNEONBREACH_API FCNLogEntry
 	/** Decrypted by the AI Whisper (no phone). */
 	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Logs")
 	bool bAutoDecrypted = false;
+
+	/** Index into the found logs, for MarkRead. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Logs")
+	int32 Id = INDEX_NONE;
+
+	/** Opened in Kaelen's Codex at least once. */
+	UPROPERTY(BlueprintReadOnly, Category = "ColdNeon|Logs")
+	bool bRead = false;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNLogChanged, const FCNLogEntry&, Log);
@@ -127,7 +140,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNLogChanged, const FCNLogEntry&,
  * The phone never receives the redacted words before the puzzle is solved; the server checks the answer.
  *
  * GameInstance subsystem, so found logs survive checkpoint reloads; cleared on the main menu map.
- * Console: CN.Logs.List, CN.Logs.Give <RowName>, CN.Logs.Decrypt <Id>, CN.Logs.Reset.
+ * Console: CN.Logs.List, CN.Logs.Give <RowName|All>, CN.Logs.Decrypt <Id>, CN.Logs.Reset.
  */
 UCLASS()
 class COLDNEONBREACH_API UCNLogSubsystem : public UGameInstanceSubsystem
@@ -151,7 +164,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Logs")
 	TArray<FCNLogEntry> GetLogs() const { return Entries; }
 
-	/** Logs in Kaelen's Archive Codex, oldest first (slice S9 builds the Codex UI on this). */
+	/** Logs in Kaelen's Archive Codex, oldest first (shown by UCNCodexWidget). */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Logs")
 	TArray<FCNLogEntry> GetCodexLogs() const;
 
@@ -162,6 +175,14 @@ public:
 	/** The body as the reader sees it (no brackets). */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Logs")
 	static FText GetReadableBody(const FCNLogEntry& Log);
+
+	/** Codex logs that Kaelen has not opened yet. */
+	UFUNCTION(BlueprintPure, Category = "ColdNeon|Logs")
+	int32 GetUnreadCount() const;
+
+	/** Kaelen opened this Codex log. Id = FCNLogEntry::Id. */
+	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Logs")
+	void MarkRead(int32 Id);
 
 	/** Forgets every found log. */
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Logs")
