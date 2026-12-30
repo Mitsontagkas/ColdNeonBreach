@@ -143,6 +143,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Companion")
 	bool IsPhoneConnected() const { return bPhoneConnected; }
 
+	/** A phone is connected and Whisper is not in a blackout, so a terminal can wait for her puzzle. */
+	bool CanWhisperSolve() const;
+
 	/** e.g. "http://192.168.1.23:8080". Empty when not listening. */
 	UFUNCTION(BlueprintPure, Category = "ColdNeon|Companion")
 	FText GetCompanionUrl() const { return FText::FromString(CompanionUrl); }
@@ -276,6 +279,9 @@ private:
 	void StartRoutePuzzle(const FHackingProtocolRow& Protocol);
 	void ClearRoutePuzzle();
 	void OnRouteChanged(bool bPlayerMove);
+
+	/** Kaelen's hack is a two-step one (SignalRoute): once the puzzle is gone, only he types the code. */
+	bool bCodeRelay = false;
 
 	FCNSignalRoutePuzzle Route;
 	bool bRouteActive = false;

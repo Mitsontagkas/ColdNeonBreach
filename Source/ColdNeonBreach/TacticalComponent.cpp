@@ -3,6 +3,7 @@
 
 #include "TacticalComponent.h"
 #include "BiometricsComponent.h"
+#include "CNCompanionSubsystem.h"
 #include "CNExtractionPoint.h"
 #include "CNIdentifyComponent.h"
 #include "CNInterrogationSubsystem.h"
@@ -13,6 +14,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraShakeBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "DrawDebugHelpers.h"
@@ -214,8 +216,13 @@ void UTacticalComponent::StartTerminalHack(ATerminal* TargetTerminal)
 	CurrentHackStepIndex = 0;
 	BiometricsComp->bIsHacking = true;
 
-	OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, ActiveProtocolData.CodeSequence, CurrentHackStepIndex);
-	PrintHackSequenceStatus();
+	// With Whisper on the phone the hack has two steps: she solves the puzzle, then Kaelen types the code.
+	const UWorld* World = GetWorld();
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	const UCNCompanionSubsystem* Companion = GameInstance ? GameInstance->GetSubsystem<UCNCompanionSubsystem>() : nullptr;
+	bHackSequenceLocked = ActiveProtocolData.PuzzleType == ECNHackPuzzleType::SignalRoute && Companion && Companion->CanWhisperSolve();
+
+	BroadcastHackStep();
 }
 
 void UTacticalComponent::StartHacking()
@@ -233,6 +240,7 @@ void UTacticalComponent::StopHacking()
 
 	ActiveTerminal = nullptr;
 	CurrentHackStepIndex = 0;
+	bHackSequenceLocked = false;
 	OnHackMinigameUpdated.Broadcast(false, FText::GetEmpty(), TArray<int32>(), 0);
 }
 
@@ -250,6 +258,13 @@ void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 
 	if (!IsCurrentlyHacking() || !ActiveTerminal) return;
 
+	if (bHackSequenceLocked)
+	{
+		// He does not have the code yet, so a key press costs nothing.
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("HackLocked", "NO CODE YET. WHISPER IS ON THE LOCK."), ECNMessageSeverity::Info, 1.5f);
+		return;
+	}
+
 	const TArray<int32>& Seq = ActiveProtocolData.CodeSequence;
 	if (!Seq.IsValidIndex(CurrentHackStepIndex)) return;
 
@@ -263,8 +278,7 @@ void UTacticalComponent::SubmitHackInput(int32 InputDigit)
 			return;
 		}
 
-		OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, Seq, CurrentHackStepIndex);
-		PrintHackSequenceStatus();
+		BroadcastHackStep();
 	}
 	else
 	{
@@ -319,8 +333,39 @@ void UTacticalComponent::ApplyHackError(const FText& HUDMessage, FName NoiseTag)
 		*NoiseTag.ToString(), ActiveProtocolData.ErrorPenaltyBPM);
 	UCNMessageSubsystem::SendHUD(this, HUDMessage, ECNMessageSeverity::Alert, 3.0f);
 
+	BroadcastHackStep();
+}
+
+void UTacticalComponent::BroadcastHackStep()
+{
+	if (bHackSequenceLocked)
+	{
+		// No digits for the HUD. The phone reads the real title from GetActiveHackProtocol.
+		OnHackMinigameUpdated.Broadcast(true, LOCTEXT("HackWait", "WHISPER IS ON THE LOCK. KEEP YOUR PULSE DOWN."), TArray<int32>(), 0);
+		return;
+	}
+
 	OnHackMinigameUpdated.Broadcast(true, ActiveProtocolData.ProtocolTitle, ActiveProtocolData.CodeSequence, CurrentHackStepIndex);
 	PrintHackSequenceStatus();
+}
+
+void UTacticalComponent::UnlockHackSequence(bool bFromWhisper)
+{
+	if (!bHackSequenceLocked || !IsCurrentlyHacking()) return;
+
+	bHackSequenceLocked = false;
+	CurrentHackStepIndex = 0;
+
+	UE_LOG(LogCNHacking, Log, TEXT("Hack: key sequence shown to Kaelen (%s)"), bFromWhisper ? TEXT("Whisper solved the puzzle") : TEXT("Whisper is gone"));
+	if (bFromWhisper)
+	{
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("HackCodeSent", "WHISPER SENT THE CODE. TYPE IT."), ECNMessageSeverity::Success, 3.0f);
+	}
+	else
+	{
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("HackAlone", "WHISPER IS GONE. BREAK THE CODE YOURSELF."), ECNMessageSeverity::Warning, 3.0f);
+	}
+	BroadcastHackStep();
 }
 
 bool UTacticalComponent::GetActiveHackProtocol(FHackingProtocolRow& OutProtocol) const

@@ -434,13 +434,15 @@ R"CNHTML( $("bpmFill").style.width=pct+"%";
   hint.textContent=hot?"PULSE DETECTED: STEADY YOUR HAND":"TAP TILES TO ROUTE THE SIGNAL. AVOID ICE.";
   hint.classList.toggle("warn",!!hot);
  }else{
+  var relay=s.mode==="relay";
+  $("pad").style.display=relay?"none":"";
   drawChips(s.sequence,s.step);
-  hint.textContent="ENTER THE CIPHER SEQUENCE";hint.classList.remove("warn");
+  hint.textContent=relay?"KAELEN HAS THE CODE. HE IS TYPING IT.":"ENTER THE CIPHER SEQUENCE";hint.classList.remove("warn");
  }
 }
 
 var EVTXT={level:function(t){return "SECTOR "+t},hack_start:function(t){return "BREACH OPENED: "+t},
- hack_result:function(t){return t==="breached"?"BREACH COMPLETE":"BREACH ABORTED"},hack_error:function(){return "KAELEN: WRONG CIPHER"},
+ hack_result:function(t){return t==="breached"?"BREACH COMPLETE":"BREACH ABORTED"},hack_error:function(){return "KAELEN: WRONG CIPHER"},hack_code:function(){return "CODE SENT TO KAELEN"},
  ice_trace:function(t){return t==="whisper"?"ICE CONTACT // TRACE UP":"ICE CONTACT"},glitch:function(){return "SIGNAL GLITCH"},
  ability:function(t){return "EXEC "+t.toUpperCase()},ability_denied:function(t){return "DENIED "+t.toUpperCase()},
  link:function(t){return "LINK "+t.toUpperCase()},reverse_start:function(){return "REVERSE TRACE DETECTED"},
@@ -555,6 +557,7 @@ function events(s){
   if(e.type==="reverse_start"){vib([200,80,200,80,200])}
   else if(e.type==="scan_start"){vib([120,60,120,60,120])}
   else if(e.type==="scan_hold"){vib([30,40,30])}
+  else if(e.type==="hack_code"){win("CODE SENT TO KAELEN")}
   else if(e.type==="scan_end"){if(e.text==="passed"){banner("NO ANOMALIES","KAELEN WALKS OUT","win");vib([60,40,200])}else if(e.text==="failed"){banner("KAELEN EXPOSED","ENFORCERS INBOUND","bad");vib(400)}}
   else if(e.type==="counter_ok"){banner("TRACE SHAKEN","LINK SECURE // YOU'RE A GHOST","win");vib([60,40,60,40,200])}
   else if(e.type==="blackout_end"){banner("CARRIER RESTORED","WHISPER BACK ON THE LINE","win");vib([60,40,200])}
