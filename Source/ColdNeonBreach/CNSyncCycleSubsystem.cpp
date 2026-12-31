@@ -162,6 +162,10 @@ void UCNSyncCycleSubsystem::Tick(float DeltaTime)
 		UpdateTelegraph(DeltaTime);
 		break;
 
+	case ECNGridState::Interrupt:
+		UpdateInterrupt(DeltaTime);
+		break;
+
 	case ECNGridState::Dip:
 	case ECNGridState::Blackout:
 		if (OutageTimeLeft > 0.0f)
@@ -246,12 +250,18 @@ void UCNSyncCycleSubsystem::RestorePower()
 {
 	// The period counts from the start of a dip. A blackout starts a fresh cycle.
 	const float Spent = State == ECNGridState::Dip ? CNGridUtil::DipSeconds() : 0.0f;
+	const bool bWasPowered = IsPowered();
 	State = ECNGridState::Online;
 	OutageTimeLeft = 0.0f;
 	TimeToDip = CNGridUtil::OnlineSeconds(Spent);
-	SetLightScale(1.0f);
+	// Not SetLightScale: a cancelled countdown leaves single lights out while the scale is still 1.
+	LightScale = 1.0f;
+	ApplyLightScale();
 	UE_LOG(LogCNGame, Log, TEXT("Grid: power back, next dip in %.0f s"), GetSecondsToDip());
-	OnGridPowerChanged.Broadcast(true);
+	if (!bWasPowered)
+	{
+		OnGridPowerChanged.Broadcast(true);
+	}
 }
 
 void UCNSyncCycleSubsystem::StartBlackout(float Seconds)
@@ -263,9 +273,73 @@ void UCNSyncCycleSubsystem::StartBlackout(float Seconds)
 	CutPower(ECNGridState::Blackout, FMath::Max(Seconds, 0.0f));
 }
 
+bool UCNSyncCycleSubsystem::StartBlackoutCountdown(float Countdown, float BlackoutSeconds, float LightsOutSeconds, FVector Location,
+	float Radius)
+{
+	if (State == ECNGridState::Blackout || State == ECNGridState::Interrupt) return false;
+
+	// A dip ends early, and its flicker too: GatherLights needs the lights at full brightness.
+	if (State == ECNGridState::Dip)
+	{
+		RestorePower();
+	}
+	SetLightScale(1.0f);
+	GatherLights();
+	GridLights.Sort([&Location](const FGridLight& A, const FGridLight& B)
+	{
+		return FVector::DistSquared(A.Light->GetComponentLocation(), Location) > FVector::DistSquared(B.Light->GetComponentLocation(), Location);
+	});
+
+	State = ECNGridState::Interrupt;
+	TimeToDip = FMath::Max(Countdown, 0.1f);
+	LastCountdown = 0;
+	NextBlackoutSeconds = FMath::Max(BlackoutSeconds, 0.0f);
+	InterruptLightsOutSeconds = FMath::Clamp(LightsOutSeconds, 0.0f, TimeToDip);
+	FirstNearLight = 0;
+	while (FirstNearLight < GridLights.Num()
+		&& FVector::Dist(GridLights[FirstNearLight].Light->GetComponentLocation(), Location) > Radius)
+	{
+		++FirstNearLight;
+	}
+	NextLightOut = FirstNearLight;
+	UE_LOG(LogCNGame, Log, TEXT("Grid: blackout in %.0f s, %d lights, %d of them one by one"),
+		TimeToDip, GridLights.Num(), GridLights.Num() - FirstNearLight);
+	return true;
+}
+
+void UCNSyncCycleSubsystem::UpdateInterrupt(float DeltaTime)
+{
+	TimeToDip -= DeltaTime;
+	if (TimeToDip <= 0.0f)
+	{
+		CutPower(ECNGridState::Blackout, NextBlackoutSeconds);
+		return;
+	}
+
+	if (TimeToDip < InterruptLightsOutSeconds)
+	{
+		const float Passed = 1.0f - TimeToDip / InterruptLightsOutSeconds;
+		const int32 End = FirstNearLight + FMath::FloorToInt32(Passed * (GridLights.Num() - FirstNearLight));
+		for (; NextLightOut < End; ++NextLightOut)
+		{
+			if (ULightComponent* Light = GridLights[NextLightOut].Light.Get())
+			{
+				Light->SetIntensity(0.0f);
+			}
+		}
+	}
+
+	const int32 Countdown = FMath::CeilToInt32(TimeToDip);
+	if (Countdown != LastCountdown)
+	{
+		LastCountdown = Countdown;
+		OnGridCountdown.Broadcast(Countdown);
+	}
+}
+
 void UCNSyncCycleSubsystem::EndBlackout()
 {
-	if (State == ECNGridState::Blackout)
+	if (State == ECNGridState::Blackout || State == ECNGridState::Interrupt)
 	{
 		RestorePower();
 	}
@@ -299,11 +373,16 @@ void UCNSyncCycleSubsystem::SetLightScale(float NewScale)
 	if (LightScale == NewScale) return;
 
 	LightScale = NewScale;
+	ApplyLightScale();
+}
+
+void UCNSyncCycleSubsystem::ApplyLightScale()
+{
 	for (const FGridLight& Entry : GridLights)
 	{
 		if (ULightComponent* Light = Entry.Light.Get())
 		{
-			Light->SetIntensity(Entry.Intensity * NewScale);
+			Light->SetIntensity(Entry.Intensity * LightScale);
 		}
 	}
 }
