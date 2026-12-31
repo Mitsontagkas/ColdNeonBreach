@@ -61,7 +61,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EMP|Settings")
 	float NoiseMaxRange = 2000.0f;
 
-	/** Launch speed along the spawn rotation (cm/s). The thrower's velocity is added on top. */
+	/** Launch speed along the spawn rotation (cm/s). UTacticalComponent::ThrowEMP also uses it to aim. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EMP|Physics", meta = (ClampMin = "0"))
 	float LaunchSpeed = 1200.0f;
 

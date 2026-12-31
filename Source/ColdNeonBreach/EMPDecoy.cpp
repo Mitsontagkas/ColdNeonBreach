@@ -50,11 +50,8 @@ void AEMPDecoy::BeginPlay()
 	Super::BeginPlay();
 	CollisionComp->OnComponentHit.AddDynamic(this, &AEMPDecoy::OnProjectileHit);
 
-	FVector LaunchVelocity = GetActorForwardVector() * LaunchSpeed;
-	if (const APawn* Thrower = GetInstigator())
-	{
-		LaunchVelocity += Thrower->GetVelocity();
-	}
+	// The thrower's velocity is left out on purpose: running sideways would pull the throw off the aim point.
+	const FVector LaunchVelocity = GetActorForwardVector() * LaunchSpeed;
 	CollisionComp->SetPhysicsLinearVelocity(LaunchVelocity);
 
 	FTimerManager& TM = GetWorldTimerManager();
