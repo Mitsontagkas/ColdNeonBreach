@@ -425,11 +425,41 @@ void UTacticalComponent::ThrowEMP()
 	APlayerCameraManager* CamManager = UGameplayStatics::GetPlayerCameraManager(GetWorld(), 0);
 	if (!Owner || !CamManager) return;
 
-	FRotator AimRotation = CamManager->GetCameraRotation();
-	AimRotation.Pitch += 8.0f;
-	const FVector AimDir = AimRotation.Vector();
+	// The camera sits over the shoulder, so a throw parallel to it lands beside the target.
+	// Aim at the point under the screen centre instead, like FireWeapon.
+	constexpr float MaxAimDistance = 3000.0f;
+	constexpr float MinAimDistance = 100.0f;    // closer than this (wall in the face): keep the camera direction
+	constexpr float MaxLiftDistance = 1200.0f;  // farther targets get no extra lift, the throw falls short
 
-	const FVector SpawnLocation = Owner->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f) + (AimDir * 65.0f);
+	const FVector CamLocation = CamManager->GetCameraLocation();
+	const FVector CamDir = CamManager->GetCameraRotation().Vector();
+	const FVector HandLocation = Owner->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+
+	// Start level with the hand: anything between the camera and the player is not a target.
+	const FVector TraceStart = CamLocation + CamDir * FMath::Max(0.0, FVector::DotProduct(HandLocation - CamLocation, CamDir));
+	const FVector TraceEnd = TraceStart + CamDir * MaxAimDistance;
+
+	FCollisionQueryParams AimParams;
+	AimParams.AddIgnoredActor(Owner);
+	FHitResult AimHit;
+	const bool bAimHit = GetWorld()->LineTraceSingleByChannel(AimHit, TraceStart, TraceEnd, ECC_Weapon, AimParams);
+
+	FVector ToTarget = (bAimHit ? AimHit.ImpactPoint : TraceEnd) - HandLocation;
+	const float AimDistance = ToTarget.Size();
+	if (AimDistance < MinAimDistance)
+	{
+		ToTarget = CamDir;
+	}
+	else
+	{
+		// Raise the aim by what gravity takes away on the way there.
+		const float LaunchSpeed = FMath::Max(DecoyClass->GetDefaultObject<AEMPDecoy>()->LaunchSpeed, 1.0f);
+		const float FlightTime = FMath::Min(AimDistance, MaxLiftDistance) / LaunchSpeed;
+		ToTarget.Z += 0.5f * FMath::Abs(GetWorld()->GetGravityZ()) * FMath::Square(FlightTime);
+	}
+
+	const FRotator AimRotation = ToTarget.Rotation();
+	const FVector SpawnLocation = HandLocation + AimRotation.Vector() * 65.0f;
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.Owner = Owner;
