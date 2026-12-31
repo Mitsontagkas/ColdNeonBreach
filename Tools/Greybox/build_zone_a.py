@@ -178,7 +178,7 @@ LIGHTS = [
     ("A5", 7800, 4540, 0, 1300, 10, BLUE, "Grid"),
     ("A6", 7800, 5600, -90, 1200, 3, BLUE),
     ("A6", 9170, 5600, -120, 1000, 6, COLD),
-] + [("A4", x, 4310, SERVICE_Z + 150, 300, 0.5, BLUE) for x in CONDUITS_X]
+] + [("A4", x, 4310, SERVICE_Z + 150, 200, 0.15, BLUE) for x in CONDUITS_X]
 
 ZONE = Zone("Zone A", TARGET_LEVEL, ORIGIN, AREAS, all_pieces, MARKERS, LIGHTS)
 
