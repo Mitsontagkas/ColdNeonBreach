@@ -94,6 +94,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
 	bool StartBlackoutCountdown(float Countdown, float BlackoutSeconds, float LightsOutSeconds, FVector Location, float Radius);
 
+	/** The power comes back in Seconds at the latest. Only shortens a running blackout, never a dip. */
+	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
+	void ShortenBlackout(float Seconds = 3.0f);
+
 	/** Ends a blackout, or cancels the countdown to one. */
 	UFUNCTION(BlueprintCallable, Category = "ColdNeon|Grid")
 	void EndBlackout();

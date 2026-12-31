@@ -337,6 +337,19 @@ void UCNSyncCycleSubsystem::UpdateInterrupt(float DeltaTime)
 	}
 }
 
+void UCNSyncCycleSubsystem::ShortenBlackout(float Seconds)
+{
+	if (State != ECNGridState::Blackout) return;
+
+	Seconds = FMath::Max(Seconds, 0.1f);
+	// 0 = a blackout without a time limit.
+	if (OutageTimeLeft <= 0.0f || OutageTimeLeft > Seconds)
+	{
+		OutageTimeLeft = Seconds;
+		UE_LOG(LogCNGame, Log, TEXT("Grid: blackout cut short, power back in %.1f s"), Seconds);
+	}
+}
+
 void UCNSyncCycleSubsystem::EndBlackout()
 {
 	if (State == ECNGridState::Blackout || State == ECNGridState::Interrupt)
