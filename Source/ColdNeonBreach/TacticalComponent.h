@@ -50,9 +50,13 @@ protected:
 	FHackingProtocolRow ActiveProtocolData;
 	int32 CurrentHackStepIndex = 0;
 
+	/** The HUD hides the key sequence until Whisper solves the puzzle on the phone. */
+	bool bHackSequenceLocked = false;
+
 	FText LastPromptText;
 	void PerformInteractionTrace();
 	void PrintHackSequenceStatus() const;
+	void BroadcastHackStep();
 
 public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -115,7 +119,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Tactical|Queries")
 	bool IsCurrentlyHacking() const;
 
-	/** Finishes the active hack successfully (key sequence done, or Signal Route solved on the phone). */
+	/** Kaelen waits for the code that Whisper gets from the Signal Route puzzle. */
+	bool IsHackSequenceLocked() const { return bHackSequenceLocked; }
+
+	/** Shows the key sequence to Kaelen: Whisper solved the puzzle, or she is gone (bFromWhisper = false). */
+	void UnlockHackSequence(bool bFromWhisper);
+
+	/** Finishes the active hack successfully (key sequence done). */
 	void CompleteActiveHack();
 
 	/**

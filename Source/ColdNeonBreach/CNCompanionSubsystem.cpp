@@ -653,7 +653,8 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::ProcessRoute(ECNCompanion
 			return CNCompanion::MakeError(TEXT("digit"), EHttpServerResponseCodes::BadRequest);
 		}
 
-		if (Tactical && Tactical->IsCurrentlyHacking())
+		// In a two-step hack the code is Kaelen's to type.
+		if (Tactical && Tactical->IsCurrentlyHacking() && !bCodeRelay)
 		{
 			const bool bWrong = !HackSequence.IsValidIndex(HackStep) || HackSequence[HackStep] != Digit;
 			if (bWrong)
@@ -688,7 +689,7 @@ TUniquePtr<FHttpServerResponse> UCNCompanionSubsystem::MakeStateResponse(const T
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetNumberField(TEXT("rev"), Revision);
 	Root->SetBoolField(TEXT("active"), bHackActive);
-	Root->SetStringField(TEXT("mode"), bRouteActive ? TEXT("route") : TEXT("sequence"));
+	Root->SetStringField(TEXT("mode"), bRouteActive ? TEXT("route") : (bCodeRelay ? TEXT("relay") : TEXT("sequence")));
 	Root->SetStringField(TEXT("title"), HackTitle.ToString());
 	Root->SetNumberField(TEXT("step"), HackStep);
 
@@ -807,6 +808,17 @@ bool UCNCompanionSubsystem::TickCompanion(float DeltaTime)
 		BroadcastStatus();
 	}
 
+	// Kaelen waits for a code that nobody will send: phone lost, blackout, or no puzzle. Give him the digits.
+	if (UTacticalComponent* Tactical = GetTactical())
+	{
+		if (Tactical->IsHackSequenceLocked() && (!bRouteActive || !CanWhisperSolve()))
+		{
+			ClearRoutePuzzle();
+			++Revision;
+			Tactical->UnlockHackSequence(false);
+		}
+	}
+
 	// High-BPM glitches (paused game = no glitches).
 	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 	const UBiometricsComponent* Biometrics = GetBiometrics();
@@ -831,6 +843,12 @@ bool UCNCompanionSubsystem::TickCompanion(float DeltaTime)
 	}
 
 	return true; // keep ticking
+}
+
+bool UCNCompanionSubsystem::CanWhisperSolve() const
+{
+	const UCNWhisperOpsComponent* Ops = WhisperOps.Get();
+	return bPhoneConnected && !(Ops && Ops->GetLinkState() == ECNWhisperLinkState::Blackout);
 }
 
 void UCNCompanionSubsystem::RefreshPlayerBinding()
@@ -858,6 +876,7 @@ void UCNCompanionSubsystem::RefreshPlayerBinding()
 	BoundTactical = Current;
 	bRemoteRoute = false;
 	bHackActive = false;
+	bCodeRelay = false;
 	HackSequence.Reset();
 	HackStep = 0;
 	HackTerminal.Reset();
@@ -919,6 +938,7 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 		}
 
 		bHackActive = false;
+		bCodeRelay = false;
 		HackSequence.Reset();
 		HackStep = 0;
 		HackTerminal.Reset();
@@ -929,8 +949,19 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 	ATerminal* Terminal = Tactical ? Tactical->GetActiveTerminal() : nullptr;
 	const bool bNewHack = !bHackActive || HackTerminal.Get() != Terminal;
 
+	// Kaelen typed a wrong key: the same code starts over.
+	if (!bNewHack && bCodeRelay && HackSequence.Num() > 0 && CurrentStepIndex == 0)
+	{
+		++AlertSerial;
+		PushEvent(FName("hack_error"), FString(), Terminal);
+	}
+
+	// While the code is locked the HUD gets a "wait" title and no digits, so the real title comes from the protocol.
+	FHackingProtocolRow Protocol;
+	const bool bHasProtocol = Tactical && Tactical->GetActiveHackProtocol(Protocol);
+
 	bHackActive = true;
-	HackTitle = ProtocolTitle;
+	HackTitle = bHasProtocol ? Protocol.ProtocolTitle : ProtocolTitle;
 	HackSequence = TargetSequence;
 	HackStep = CurrentStepIndex;
 	HackTerminal = Terminal;
@@ -939,10 +970,11 @@ void UCNCompanionSubsystem::HandleHackMinigameUpdated(bool bIsActive, FText Prot
 	{
 		LastResult = TEXT("none");
 		ClearRoutePuzzle();
-		PushEvent(FName("hack_start"), ProtocolTitle.ToString(), Terminal);
+		PushEvent(FName("hack_start"), HackTitle.ToString(), Terminal);
 
-		FHackingProtocolRow Protocol;
-		if (Tactical && Tactical->GetActiveHackProtocol(Protocol) && Protocol.PuzzleType == ECNHackPuzzleType::SignalRoute)
+		// No puzzle when Kaelen already has the digits (no phone when the hack began).
+		bCodeRelay = bHasProtocol && Protocol.PuzzleType == ECNHackPuzzleType::SignalRoute;
+		if (bCodeRelay && Tactical->IsHackSequenceLocked())
 		{
 			StartRoutePuzzle(Protocol);
 		}
@@ -1027,8 +1059,10 @@ void UCNCompanionSubsystem::OnRouteChanged(bool bPlayerMove)
 
 	if (Route.IsSolved())
 	{
-		UE_LOG(LogCNHacking, Log, TEXT("Companion: Signal Route solved"));
-		Tactical->CompleteActiveHack(); // Broadcasts inactive -> HandleHackMinigameUpdated clears the puzzle.
+		UE_LOG(LogCNHacking, Log, TEXT("Companion: Signal Route solved, code sent to Kaelen"));
+		ClearRoutePuzzle();
+		PushEvent(FName("hack_code"), FString(), HackTerminal.Get());
+		Tactical->UnlockHackSequence(true); // Broadcasts the digits: the phone switches to the relay view.
 	}
 }
 

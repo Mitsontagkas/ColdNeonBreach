@@ -11,13 +11,13 @@
 class UStaticMeshComponent;
 class ABlastDoor;
 
-/** Which minigame a terminal runs. The keyboard key sequence (CodeSequence) always works as a fallback. */
+/** Which minigame a terminal runs. Without a phone, Kaelen always sees and types the key sequence (CodeSequence). */
 UENUM(BlueprintType)
 enum class ECNHackPuzzleType : uint8
 {
 	/** Key sequence only (keys 1-4 on PC, or the 1-4 pad on the phone companion). */
 	Sequence,
-	/** Signal Route tile puzzle on the phone companion. The key sequence still completes the hack on PC. */
+	/** Two steps with a phone: Whisper solves the Signal Route puzzle, then the key sequence shows up on the PC for Kaelen. */
 	SignalRoute
 };
 
