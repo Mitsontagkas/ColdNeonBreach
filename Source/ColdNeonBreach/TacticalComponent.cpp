@@ -13,6 +13,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraShakeBase.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -444,16 +445,26 @@ void UTacticalComponent::ThrowEMP()
 	FHitResult AimHit;
 	const bool bAimHit = GetWorld()->LineTraceSingleByChannel(AimHit, TraceStart, TraceEnd, ECC_Weapon, AimParams);
 
-	FVector ToTarget = (bAimHit ? AimHit.ImpactPoint : TraceEnd) - HandLocation;
+	const float LaunchSpeed = FMath::Max(DecoyClass->GetDefaultObject<AEMPDecoy>()->LaunchSpeed, 1.0f);
+	FVector AimPoint = bAimHit ? AimHit.ImpactPoint : TraceEnd;
+
+	const APawn* AssistTarget = FindEMPAimAssistTarget(TraceStart, CamDir, FVector::Dist(TraceStart, AimPoint), HandLocation);
+	if (AssistTarget)
+	{
+		// Body centre, plus where it will be when the decoy gets there.
+		const FVector Centre = AssistTarget->GetActorLocation();
+		AimPoint = Centre + AssistTarget->GetVelocity() * (FVector::Dist(Centre, HandLocation) / LaunchSpeed);
+	}
+
+	FVector ToTarget = AimPoint - HandLocation;
 	const float AimDistance = ToTarget.Size();
-	if (AimDistance < MinAimDistance)
+	if (!AssistTarget && AimDistance < MinAimDistance)
 	{
 		ToTarget = CamDir;
 	}
 	else
 	{
 		// Raise the aim by what gravity takes away on the way there.
-		const float LaunchSpeed = FMath::Max(DecoyClass->GetDefaultObject<AEMPDecoy>()->LaunchSpeed, 1.0f);
 		const float FlightTime = FMath::Min(AimDistance, MaxLiftDistance) / LaunchSpeed;
 		ToTarget.Z += 0.5f * FMath::Abs(GetWorld()->GetGravityZ()) * FMath::Square(FlightTime);
 	}
@@ -471,6 +482,42 @@ void UTacticalComponent::ThrowEMP()
 		EMPChips--;
 		OnEMPCountChanged.Broadcast(EMPChips);
 	}
+}
+
+const APawn* UTacticalComponent::FindEMPAimAssistTarget(const FVector& AimStart, const FVector& AimDir, float AimLength, const FVector& HandLocation) const
+{
+	if (EMPAimAssistRadius <= 0.0f) return nullptr;
+
+	const APawn* Best = nullptr;
+	float BestOffset = EMPAimAssistRadius;
+
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		const APawn* Candidate = *It;
+		if (!Candidate || Candidate == GetOwner()) continue;
+
+		const UHealthComponent* Health = Candidate->FindComponentByClass<UHealthComponent>();
+		if (!Health || Health->bIsDead || !Health->bCanBeStunnedByEMP) continue;
+
+		// In front of the player and not behind the point he looks at (aiming at the floor by its feet still counts).
+		const FVector Centre = Candidate->GetActorLocation();
+		const float Along = FVector::DotProduct(Centre - AimStart, AimDir);
+		if (Along <= 0.0f || Along > AimLength + EMPAimAssistRadius) continue;
+
+		const float Offset = FMath::PointDistToLine(Centre, AimDir, AimStart);
+		if (Offset >= BestOffset) continue;
+
+		// No help through walls.
+		FCollisionQueryParams Params;
+		Params.AddIgnoredActor(GetOwner());
+		Params.AddIgnoredActor(Candidate);
+		FHitResult Blocker;
+		if (GetWorld()->LineTraceSingleByChannel(Blocker, HandLocation, Centre, ECC_Weapon, Params)) continue;
+
+		Best = Candidate;
+		BestOffset = Offset;
+	}
+	return Best;
 }
 
 void UTacticalComponent::SetAiming(bool bNewAiming)

@@ -12,6 +12,7 @@ class ACNExtractionPoint;
 class AEMPDecoy;
 class UCameraShakeBase;
 class APlayerController;
+class APawn;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnInteractionPromptChangedSignature, bool, bCanInteract, FText, PromptText);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEMPCountChangedSignature, int32, NewEMPCount);
@@ -81,6 +82,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Gadgets")
 	TSubclassOf<AEMPDecoy> DecoyClass;
+
+	/** A throw aimed this close to the middle of an enemy's body goes to that enemy. 0 = no aim assist. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Gadgets", meta = (ClampMin = "0", Units = "cm"))
+	float EMPAimAssistRadius = 120.0f;
 
 	// --- DELEGATES ---
 	UPROPERTY(BlueprintAssignable, Category = "Tactical|Events")
@@ -224,6 +229,9 @@ private:
 	TWeakObjectPtr<UCameraShakeBase> ActiveStressShake;
 
 	APlayerController* GetOwnerPlayerController() const;
+
+	/** The stunnable enemy closest to the aim line, within EMPAimAssistRadius and in plain view of the hand. */
+	const APawn* FindEMPAimAssistTarget(const FVector& AimStart, const FVector& AimDir, float AimLength, const FVector& HandLocation) const;
 	void UpdateStressShake();
 	void StopStressShake(bool bImmediately);
 	void PlayOneShotShake(TSubclassOf<UCameraShakeBase> ShakeClass, float Scale) const;
