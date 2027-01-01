@@ -94,7 +94,7 @@ public:
 	// --- Charge ---
 
 	/** At the start of the charge. The player sprints at about 700. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Unit-93", meta = (ClampMin = "100", ForceUnits = "cm/s"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Unit-93", meta = (ClampMin = "100", Units = "cm/s"))
 	float ChargeSpeed = 800.0f;
 
 	/** Speed it gains every second, so that running away never works for long. */
