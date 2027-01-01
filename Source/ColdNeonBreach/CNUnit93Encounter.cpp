@@ -14,6 +14,8 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
 #include "UObject/ConstructorHelpers.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonUnit93"
@@ -28,6 +30,14 @@ namespace CNUnit93Util
 	constexpr float HintPulseHz = 1.5f;
 	constexpr float HintLow = 0.3f;
 	constexpr float HintHigh = 3.0f;
+
+	/** The charge looks for a new path to the player this often. */
+	constexpr float PathInterval = 0.2f;
+	constexpr float ChargeTurnSpeed = 540.0f;
+	/** The player this much higher or lower is out of reach. */
+	constexpr double GrabHeight = 150.0;
+	/** Closer to its post than this, the body is in front of the crawlspace. */
+	constexpr double PostRadius = 200.0;
 
 	static void SetUpTrigger(UBoxComponent& Box, const FVector& Location, const FVector& Extent, const FColor& Color)
 	{
@@ -160,47 +170,184 @@ void ACNUnit93Encounter::Tick(float DeltaTime)
 		UpdateDampenerLight();
 		if (UpdateCountdown(DeltaTime, bShowHint ? CNUnit93Util::HUDSecondsWithHint : CNUnit93Util::HUDSeconds))
 		{
-			Erase();
+			StartCharge();
+		}
+		break;
+
+	case EState::Charging:
+		if (IsPlayerIn(*EscapeTrigger))
+		{
+			Escape();
+		}
+		else
+		{
+			UpdateCharge(DeltaTime);
 		}
 		break;
 
 	case EState::Staggered:
+		if (IsPlayerIn(*EscapeTrigger))
+		{
+			Escape();
+		}
+		else if (!bIsDown)
+		{
+			StartReboot();
+		}
+		break;
+
 	case EState::Rebooting:
 		if (IsPlayerIn(*EscapeTrigger))
 		{
 			Escape();
 		}
-		else if (State == EState::Rebooting)
+		else if (UpdateCountdown(DeltaTime, CNUnit93Util::HUDSeconds))
 		{
-			if (UpdateCountdown(DeltaTime, CNUnit93Util::HUDSeconds))
-			{
-				Erase();
-			}
+			StartCharge();
 		}
-		else if ((TimeLeft -= DeltaTime) <= 0.0f)
-		{
-			State = EState::Rebooting;
-			TimeLeft = RebootSeconds;
-			LastSecond = 0;
-			Optic->SetIntensity(OpticIntensity);
-			UE_LOG(LogCNGame, Log, TEXT("%s: back up, %.0f s to get out"), *GetName(), RebootSeconds);
-			OnReboot();
-		}
+		break;
+
+	case EState::Escaped:
+		UpdateEscaped();
 		break;
 
 	default:
 		break;
 	}
 
-	// Free of the crawlspace since the stagger. It never steps back in the way.
-	if (Blocker->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+	UpdateStagger(DeltaTime);
+}
+
+bool ACNUnit93Encounter::IsCrawlspaceFree() const
+{
+	return Blocker->GetCollisionEnabled() == ECollisionEnabled::NoCollision;
+}
+
+void ACNUnit93Encounter::UpdateStagger(float DeltaTime)
+{
+	// Goes on while the player is in the crawlspace, so it is up again for whoever comes back.
+	if (bIsDown && (DownTimeLeft -= DeltaTime) <= 0.0f)
 	{
-		const FVector Current = BodyPivot->GetRelativeLocation();
-		if (!Current.Equals(StaggerOffset, 0.1))
+		bIsDown = false;
+		Optic->SetIntensity(OpticIntensity);
+		UE_LOG(LogCNGame, Log, TEXT("%s: back up"), *GetName());
+		OnReboot();
+	}
+
+	if (bStepsAside)
+	{
+		const FVector Next = FMath::VInterpConstantTo(BodyPivot->GetRelativeLocation(), StaggerOffset, DeltaTime, StaggerMoveSpeed);
+		BodyPivot->SetRelativeLocation(Next);
+		bStepsAside = !Next.Equals(StaggerOffset, 0.1);
+	}
+}
+
+void ACNUnit93Encounter::StartReboot()
+{
+	State = EState::Rebooting;
+	TimeLeft = RebootSeconds;
+	LastSecond = 0;
+	UE_LOG(LogCNGame, Log, TEXT("%s: the player is in the tunnel, %.0f s to get out"), *GetName(), RebootSeconds);
+}
+
+void ACNUnit93Encounter::UpdateEscaped()
+{
+	if (!IsPlayerIn(*WakeTrigger) || IsPlayerIn(*EscapeTrigger)) return;
+
+	UE_LOG(LogCNGame, Log, TEXT("%s: the player came back to the tunnel"), *GetName());
+	if (bIsDown)
+	{
+		State = EState::Staggered;
+	}
+	else
+	{
+		StartReboot();
+	}
+}
+
+void ACNUnit93Encounter::StartCharge()
+{
+	State = EState::Charging;
+	CurrentChargeSpeed = ChargeSpeed;
+	PathAge = CNUnit93Util::PathInterval;
+	ChargePath.Reset();
+	bStepsAside = false;
+
+	UE_LOG(LogCNGame, Log, TEXT("%s: charging"), *GetName());
+	UCNMessageSubsystem::SendHUD(this, IsCrawlspaceFree()
+		? LOCTEXT("ChargeCrawl", "UNIT-93 IS CHARGING. GET INTO THE CRAWLSPACE")
+		: LOCTEXT("ChargeDampener", "UNIT-93 IS CHARGING. FIRE THE DAMPENER"), ECNMessageSeverity::Alert, 2.0f);
+	OnCharge();
+}
+
+void ACNUnit93Encounter::UpdateCharge(float DeltaTime)
+{
+	const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+	if (!Player) return;
+
+	if (!IsCrawlspaceFree())
+	{
+		UpdateDampenerLight();
+	}
+
+	const FVector PlayerFeet = Player->GetActorLocation() - FVector(0.0, 0.0, Player->GetSimpleCollisionHalfHeight());
+	PathAge += DeltaTime;
+	if (PathAge >= CNUnit93Util::PathInterval)
+	{
+		PathAge = 0.0f;
+		UpdateChargePath(PlayerFeet);
+	}
+
+	CurrentChargeSpeed += ChargeAcceleration * DeltaTime;
+	FVector Location = BodyPivot->GetComponentLocation();
+	FRotator Rotation = BodyPivot->GetComponentRotation();
+	double Budget = CurrentChargeSpeed * DeltaTime;
+	while (Budget > 0.0 && ChargePath.Num() > 0)
+	{
+		const FVector ToPlayer = PlayerFeet - Location;
+		if (ToPlayer.SizeSquared2D() <= FMath::Square(GrabReach) && FMath::Abs(ToPlayer.Z) <= CNUnit93Util::GrabHeight) break;
+
+		const FVector ToPoint = ChargePath[0] - Location;
+		const double Distance = ToPoint.Size();
+		if (Distance <= Budget)
 		{
-			BodyPivot->SetRelativeLocation(FMath::VInterpConstantTo(Current, StaggerOffset, DeltaTime, StaggerMoveSpeed));
+			Location = ChargePath[0];
+			ChargePath.RemoveAt(0);
+			Budget -= Distance;
+			continue;
+		}
+		Location += ToPoint * (Budget / Distance);
+		Budget = 0.0;
+	}
+
+	const FVector ToPlayer = PlayerFeet - Location;
+	const FVector Ahead = ChargePath.Num() > 0 ? ChargePath[0] - Location : ToPlayer;
+	if (Ahead.SizeSquared2D() > 1.0)
+	{
+		Rotation = FMath::RInterpConstantTo(Rotation, FRotator(0.0, Ahead.Rotation().Yaw, 0.0), DeltaTime, CNUnit93Util::ChargeTurnSpeed);
+	}
+	BodyPivot->SetWorldLocationAndRotation(Location, Rotation);
+
+	if (ToPlayer.SizeSquared2D() <= FMath::Square(GrabReach) && FMath::Abs(ToPlayer.Z) <= CNUnit93Util::GrabHeight)
+	{
+		Erase();
+	}
+}
+
+void ACNUnit93Encounter::UpdateChargePath(const FVector& PlayerFeet)
+{
+	ChargePath.Reset();
+	const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(this, BodyPivot->GetComponentLocation(), PlayerFeet);
+	if (Path && Path->IsValid() && !Path->IsPartial())
+	{
+		// The first point is where the body already is.
+		for (int32 Index = 1; Index < Path->PathPoints.Num(); ++Index)
+		{
+			ChargePath.Add(Path->PathPoints[Index]);
 		}
 	}
+	// The NavMesh ends short of the walls, the player does not. Without a path, this is a straight line.
+	ChargePath.Add(PlayerFeet);
 }
 
 void ACNUnit93Encounter::CallPowerBack()
@@ -269,10 +416,13 @@ void ACNUnit93Encounter::UpdateDampenerLight() const
 
 void ACNUnit93Encounter::Interact_Implementation(AActor* Caller)
 {
-	if (State != EState::Erasing) return;
+	if (IsCrawlspaceFree() || (State != EState::Erasing && State != EState::Charging)) return;
 
 	State = EState::Staggered;
-	TimeLeft = StaggerSeconds;
+	bIsDown = true;
+	DownTimeLeft = StaggerSeconds;
+	// In the middle of the tunnel it just goes down where it is.
+	bStepsAside = BodyPivot->GetRelativeLocation().SizeSquared2D() <= FMath::Square(CNUnit93Util::PostRadius);
 	Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Optic->SetIntensity(0.0f);
 	DampenerLight->SetIntensity(0.0f);
@@ -291,10 +441,13 @@ FText ACNUnit93Encounter::GetInteractionPrompt_Implementation() const
 	case EState::PowerReturning:
 		return LOCTEXT("PromptNoPower", "MAGNETIC DAMPENER: NO POWER");
 	case EState::Erasing:
-		return LOCTEXT("PromptFire", "FIRE MAGNETIC DAMPENER");
+	case EState::Charging:
+		if (!IsCrawlspaceFree()) return LOCTEXT("PromptFire", "FIRE MAGNETIC DAMPENER");
+		break;
 	default:
-		return LOCTEXT("PromptSpent", "MAGNETIC DAMPENER: SPENT");
+		break;
 	}
+	return LOCTEXT("PromptSpent", "MAGNETIC DAMPENER: SPENT");
 }
 
 void ACNUnit93Encounter::Erase()
@@ -303,20 +456,18 @@ void ACNUnit93Encounter::Erase()
 	DampenerLight->SetIntensity(0.0f);
 
 	UCNCheckpointSubsystem* Checkpoints = UCNCheckpointSubsystem::Get(this);
-	if (Checkpoints && Checkpoints->TriggerFail(ECNFailState::Terminated, this))
+	if (!Checkpoints || !Checkpoints->TriggerFail(ECNFailState::Terminated, this))
 	{
-		OnErase();
-		return;
+		// God mode, or another fail screen is already up. Nobody gets stuck in front of the crawlspace.
+		Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		UE_LOG(LogCNGame, Log, TEXT("%s: the player cannot be terminated now, crawlspace free"), *GetName());
 	}
-
-	// God mode, or another fail screen is already up. Nobody gets stuck in front of the crawlspace.
-	Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	UE_LOG(LogCNGame, Log, TEXT("%s: the player cannot be terminated now, crawlspace free"), *GetName());
+	OnErase();
 }
 
 void ACNUnit93Encounter::Escape()
 {
-	State = EState::Done;
+	State = EState::Escaped;
 	UE_LOG(LogCNGame, Log, TEXT("%s: the player escaped"), *GetName());
 	OnPlayerEscaped();
 }
