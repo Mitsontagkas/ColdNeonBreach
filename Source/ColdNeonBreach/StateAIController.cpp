@@ -52,6 +52,9 @@ namespace CNSearchUtil
 
 	/** Several Enforcers run to the same place and block each other: this close counts as arrived (cm). */
 	constexpr double ArrivedDistance = 400.0;
+
+	/** A shot from an area without NavMesh (the blind spot of Zone B): this far to its edge, cm. */
+	constexpr double MaxEdgeDistance = 2000.0;
 }
 
 AStateAIController::AStateAIController()
@@ -849,7 +852,7 @@ void AStateAIController::ChaseUpdate()
 	}
 }
 
-bool AStateAIController::FindSpotNextTo(const FVector& Location, FVector& OutPoint) const
+bool AStateAIController::FindSpotNextTo(const FVector& Location, FVector& OutPoint, double MaxDistance) const
 {
 	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!NavSys) return false;
@@ -859,12 +862,19 @@ bool AStateAIController::FindSpotNextTo(const FVector& Location, FVector& OutPoi
 	FNavLocation Found;
 	if (NavSys->ProjectPointToNavigation(Location, Found, INVALID_NAVEXTENT, &Agent)) return false;
 
-	// Low enough to skip the floor below and the top of the props.
-	const FVector SearchExtent(200.0, 200.0, 150.0);
-	if (!NavSys->ProjectPointToNavigation(Location, Found, SearchExtent, &Agent)) return false;
+	// Step by step: a query over a large box looks at a limited number of polygons and can miss the closest one.
+	for (const double Reach : { 200.0, 500.0, 1000.0, 2000.0 })
+	{
+		if (Reach > MaxDistance) break;
 
-	OutPoint = Found.Location;
-	return true;
+		// Low enough to skip the floor below and the top of the props.
+		if (NavSys->ProjectPointToNavigation(Location, Found, FVector(Reach, Reach, 150.0), &Agent))
+		{
+			OutPoint = Found.Location;
+			return true;
+		}
+	}
+	return false;
 }
 
 float AStateAIController::GetChaseAcceptanceRadius() const
@@ -1109,9 +1119,12 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
 	TriggerDroneScanner(false);
 
-	// A shot from a passage that is too narrow for him: he runs to its entrance.
+	// A shot from a passage that is too narrow for him, or from the blind spot: he runs to its edge and searches there.
 	FVector Goal = Location;
-	if (bRushInvestigation) FindSpotNextTo(Location, Goal);
+	if (bRushInvestigation && FindSpotNextTo(Location, Goal, CNSearchUtil::MaxEdgeDistance))
+	{
+		SearchOrigin = Goal;
+	}
 	MoveToLocation(Goal, AcceptanceRadius);
 }
 
@@ -1244,7 +1257,7 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 
 	// An Enforcer that is blocked close to the goal, or on the way to a search point, looks around from where he is.
 	const bool bLooksFromHere = IsSearching() || (bIsInvestigating && SearchPointsLeft > 0 && GetPawn()
-		&& FVector::DistSquared2D(GetPawn()->GetActorLocation(), InvestigateLocation) < FMath::Square(CNSearchUtil::ArrivedDistance));
+		&& FVector::DistSquared2D(GetPawn()->GetActorLocation(), SearchOrigin) < FMath::Square(CNSearchUtil::ArrivedDistance));
 	if (!Result.IsSuccess() && !bLooksFromHere)
 	{
 		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
