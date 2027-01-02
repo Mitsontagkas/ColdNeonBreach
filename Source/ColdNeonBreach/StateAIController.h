@@ -62,6 +62,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Cooperation", meta = (Units = "cm"))
 	float EnforcerCallRadius = 4500.0f;
 
+	// --- Search (Enforcers): after a shot, an ally's alarm, or when the player got out of sight ---
+
+	/** How many points each Enforcer looks at before he goes back to his patrol. 0 = no search. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Search", meta = (ClampMin = "0", ClampMax = "6"))
+	int32 SearchPoints = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Search", meta = (ClampMin = "300", Units = "cm"))
+	float SearchRadius = 1200.0f;
+
+	/** He looks around this long at every point. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Search", meta = (ClampMin = "0.5", Units = "s"))
+	float SearchLookSeconds = 2.5f;
+
 	// combat settings
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Combat")
@@ -106,6 +119,10 @@ public:
 	/** On the way to a shot or to an ally's alarm: run, do not walk. The pawn's Blueprint sets the speed. */
 	UFUNCTION(BlueprintPure, Category = "AI|State")
 	bool IsRushing() const { return bIsInvestigating && bRushInvestigation; }
+
+	/** Nobody was at the place of the shot or the alarm: walking from point to point around it. */
+	UFUNCTION(BlueprintPure, Category = "AI|State")
+	bool IsSearching() const { return bIsInvestigating && bSearching; }
 
 	/** S1: stopped and staring at a Suspicious player inside a Watched area (no chase yet). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
@@ -187,6 +204,16 @@ public:
 	bool bRushInvestigation = false;
 	/** World time from which running steps may change the walking goal again. */
 	double NextStepMoveTime = 0.0;
+
+	/** The next investigation around Location ends with a search. */
+	void PrepareSearch(const FVector& Location);
+	/** false = no point left, back to the patrol. */
+	bool MoveToNextSearchPoint();
+	/** Reachable, and far from where the others look, so they split up. */
+	bool FindSearchPoint(FVector& OutPoint) const;
+	bool bSearching = false;
+	int32 SearchPointsLeft = 0;
+	FVector SearchOrigin = FVector::ZeroVector;
 
 	/** S6: Goliath heard the player's pulse. Follows it without restarting the walk at every beat. */
 	void HandlePulseHeard(const FVector& Location);
