@@ -256,8 +256,8 @@ void UCNSuspicionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	{
 		TimeSinceGain += DeltaTime;
 
-		// The meter stays full while an Enforcer is still chasing you.
-		const bool bHoldAlert = (Level == ECNSuspicionLevel::Alert) && IsAnyoneChasingOwner();
+		// The meter stays full while an Enforcer is still chasing you or searching for you.
+		const bool bHoldAlert = (Level == ECNSuspicionLevel::Alert) && IsAnyoneAfterOwner();
 		if (!bHoldAlert && DecayHoldLeft <= 0.0f && TimeSinceGain >= DecayDelay && Suspicion > 0.0f)
 		{
 			const float Rate = DecayPerSecond * (bGazeDown ? GazeDownDecayMultiplier : 1.0f);
@@ -436,12 +436,15 @@ bool UCNSuspicionComponent::IsUsingWeaponInView(const TArray<AStateAIController*
 	return bWeaponInstantAlert && Seeing.Num() > 0 && (Tactical->bIsAiming || bFired);
 }
 
-bool UCNSuspicionComponent::IsAnyoneChasingOwner() const
+bool UCNSuspicionComponent::IsAnyoneAfterOwner() const
 {
 	const AActor* Owner = GetOwner();
 	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
 	{
-		if (It->TargetPlayer == Owner && !It->IsPawnIncapacitated())
+		if (It->IsPawnIncapacitated()) continue;
+
+		const bool bSearchesOwner = It->EnemyArchetype == EEnemyArchetype::HumanEnforcer && It->IsHuntingPlayer();
+		if (It->TargetPlayer == Owner || bSearchesOwner)
 		{
 			return true;
 		}
