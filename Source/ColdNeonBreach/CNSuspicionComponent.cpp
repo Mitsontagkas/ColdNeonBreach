@@ -25,6 +25,12 @@ namespace CNSuspicionUtil
 	/** Debug draw lifetime: a little longer than the tick interval, so lines do not flicker. */
 	constexpr float DebugDrawLifetime = 0.06f;
 
+	/** One heard step counts this long: a little longer than UBiometricsComponent::SprintNoiseInterval. */
+	constexpr float HeardRunSeconds = 0.5f;
+
+	/** Several Enforcers hear the same shot, and shots come in bursts: one HUD line for all of them. */
+	constexpr double ShotMessageInterval = 5.0;
+
 	/** Set by CN.Suspicion.Debug; forces bDrawDebug on every suspicion component. */
 	static bool bForceSuspicionDebug = false;
 
@@ -151,6 +157,27 @@ void UCNSuspicionComponent::SetFrozen(bool bNewFrozen)
 	TimeSinceGain = 0.0f;
 }
 
+void UCNSuspicionComponent::ReportGunshotHeard()
+{
+	if (bFrozen) return;
+
+	HoldDecay(GunshotAlertSeconds);
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastShotMessageTime >= CNSuspicionUtil::ShotMessageInterval)
+	{
+		LastShotMessageTime = Now;
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("ShotHeard", "SHOT HEARD: ENFORCERS ARE COMING"), ECNMessageSeverity::Alert, 3.0f);
+	}
+
+	RaiseAlert(TEXT("shot heard"));
+}
+
+void UCNSuspicionComponent::ReportRunningHeard()
+{
+	HeardRunLeft = CNSuspicionUtil::HeardRunSeconds;
+}
+
 void UCNSuspicionComponent::AddWatcher(AStateAIController* Watcher)
 {
 	if (!Watcher) return;
@@ -186,6 +213,7 @@ void UCNSuspicionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 	UpdateWatchedState();
 	DecayHoldLeft = FMath::Max(0.0f, DecayHoldLeft - DeltaTime);
+	HeardRunLeft = FMath::Max(0.0f, HeardRunLeft - DeltaTime);
 
 	const UBiometricsComponent* Bio = GetOwner()->FindComponentByClass<UBiometricsComponent>();
 	const bool bOutOfPlay = Bio && Bio->bHasPassedOut;
@@ -212,6 +240,11 @@ void UCNSuspicionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	{
 		// Shots nobody saw must not count later.
 		LastAmmo = Tactical->CurrentAmmo;
+	}
+
+	if (bWatched && !bOutOfPlay && HeardRunLeft > 0.0f)
+	{
+		GainPerSecond = FMath::Max(GainPerSecond, HeardRunGainPerSecond);
 	}
 
 	if (GainPerSecond > 0.0f)
@@ -475,7 +508,10 @@ void UCNSuspicionComponent::SetLevel(ECNSuspicionLevel NewLevel)
 
 	if (NewLevel == ECNSuspicionLevel::Suspicious && OldLevel == ECNSuspicionLevel::Calm)
 	{
-		UCNMessageSubsystem::SendHUD(this, LOCTEXT("Suspicious", "SUSPICION: AN ENFORCER IS WATCHING YOU"), ECNMessageSeverity::Warning, 2.5f);
+		const bool bOnlyHeard = HeardRunLeft > 0.0f && GetWatcherCount() == 0;
+		UCNMessageSubsystem::SendHUD(this, bOnlyHeard
+			? LOCTEXT("SuspiciousHeard", "SUSPICION: AN ENFORCER HEARS YOU RUNNING")
+			: LOCTEXT("Suspicious", "SUSPICION: AN ENFORCER IS WATCHING YOU"), ECNMessageSeverity::Warning, 2.5f);
 	}
 
 	// Watchers stare while we are suspicious, and go back to their patrol once we are calm again.

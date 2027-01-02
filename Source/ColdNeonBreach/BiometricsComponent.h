@@ -172,6 +172,18 @@ public:
 	void AddColdVolume(const ACNColdVolume* Volume);
 	void RemoveColdVolume(const ACNColdVolume* Volume);
 
+	// --- Running noise. Only Enforcers react to it. ---
+
+	/** How far running steps are heard. Running = at or above SprintSpeedThreshold, the speed that also raises the BPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Movement", meta = (ClampMin = "0", Units = "cm"))
+	float SprintNoiseRadius = 1200.0f;
+
+	/** Seconds between two noise events while running. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Movement", meta = (ClampMin = "0.1", ClampMax = "1", Units = "s"))
+	float SprintNoiseInterval = 0.4f;
+
+	static const FName NoiseTagSprint;
+
 	UPROPERTY(BlueprintAssignable, Category = "Biometrics|Events")
 	FOnBPMChangedSignature OnBPMChanged;
 
@@ -244,4 +256,7 @@ private:
 	/** Fades the whole effect out when the player is out of play. */
 	float BreathWeight = 1.0f;
 	float ShiverTime = 0.0f;
+
+	void UpdateSprintNoise(float DeltaTime, float Speed);
+	float SprintNoiseTimer = 0.0f;
 };

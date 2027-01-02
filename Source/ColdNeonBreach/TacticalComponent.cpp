@@ -30,6 +30,8 @@
 
 #define LOCTEXT_NAMESPACE "ColdNeonTactical"
 
+const FName UTacticalComponent::NoiseTagGunshot(TEXT("Gunshot"));
+
 UTacticalComponent::UTacticalComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -571,7 +573,7 @@ void UTacticalComponent::FireWeapon()
 		BiometricsComp->IncreaseBPM(6.0f);
 	}
 
-	UAISense_Hearing::ReportNoiseEvent(GetWorld(), Owner->GetActorLocation(), 1.0f, Owner, 2500.0f, FName("Gunshot"));
+	UAISense_Hearing::ReportNoiseEvent(GetWorld(), Owner->GetActorLocation(), 1.0f, Owner, GunshotNoiseRadius, NoiseTagGunshot);
 
 	const FVector TraceStart = CamManager->GetCameraLocation();
 	const FVector TraceEnd = TraceStart + (CamManager->GetCameraRotation().Vector() * WeaponRange);

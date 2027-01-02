@@ -30,6 +30,18 @@ namespace CNBrainKeys
 	static const FName SearchLocation(TEXT("SearchLocation"));
 }
 
+namespace CNHearingUtil
+{
+	/** A noise this close to the place he already walks to changes nothing. */
+	constexpr float SameSpotRadius = 300.0f;
+
+	/** While the player keeps running, the walking goal follows at this pace (s). */
+	constexpr double StepMoveInterval = 1.0;
+
+	/** Steps are not heard through a floor (cm). */
+	constexpr double MaxStepHeight = 250.0;
+}
+
 AStateAIController::AStateAIController()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -82,6 +94,7 @@ void AStateAIController::OnPossess(APawn* InPawn)
 			ArrestRange = 150.0f;      // GDD: Enforcers arrest, they do not kill
 			bAttackTerminates = false;
 			ApplySightMetrics(1500.0f, 70.0f);  // 140 degrees in total, twice GDD 4.2: kept after the Gate 1 run [TUNE]
+			ApplyHearingRange(6000.0f);         // above UTacticalComponent::GunshotNoiseRadius
 		}
 		else if (InPawn->ActorHasTag(FName("HeavyGoliath")))
 		{
@@ -266,7 +279,7 @@ void AStateAIController::HandlePawnDamaged(AActor* DamageCauser)
 	StopWatchingSuspect(false);
 
 	const FVector ShooterLocation = DamageCauser->GetActorLocation();
-	StartInvestigation(ShooterLocation);
+	StartInvestigation(ShooterLocation, -1.0f, true);
 
 	UE_LOG(LogCNAI, Log, TEXT("%s was hit, investigating the shot from %s"), *GetNameSafe(GetPawn()), *ShooterLocation.ToCompactString());
 	UCNMessageSubsystem::SendHUD(this, LOCTEXT("HitInvestigate", "CAUTION: ENEMY HIT, SEARCHING FOR THE SHOOTER"), ECNMessageSeverity::Warning, 3.0f);
@@ -305,6 +318,14 @@ void AStateAIController::ApplySightMetrics(float Radius, float HalfAngleDegrees)
 
 	// Re-registers the sense with the new values (the constructor configured the defaults).
 	AIPerceptionComp->ConfigureSense(*SightConfig);
+}
+
+void AStateAIController::ApplyHearingRange(float Range)
+{
+	if (!HearingConfig || !AIPerceptionComp) return;
+
+	HearingConfig->HearingRange = Range;
+	AIPerceptionComp->ConfigureSense(*HearingConfig);
 }
 
 bool AStateAIController::IsPawnIncapacitated() const
@@ -366,7 +387,9 @@ void AStateAIController::BroadcastAlertToAllies(AActor* SpottedPlayer, const FVe
 			if (AllyPawn)
 			{
 				const float Distance = FVector::Dist(MyPawn->GetActorLocation(), AllyPawn->GetActorLocation());
-				if (Distance <= AlertBroadcastRadius)
+				const bool bBothEnforcers = EnemyArchetype == EEnemyArchetype::HumanEnforcer
+					&& OtherAI->EnemyArchetype == EEnemyArchetype::HumanEnforcer;
+				if (Distance <= (bBothEnforcers ? EnforcerCallRadius : AlertBroadcastRadius))
 				{
 					OtherAI->ReceiveAllyAlert(SpottedPlayer, TargetLocation);
 					AlliesAlerted++;
@@ -397,7 +420,7 @@ void AStateAIController::ReceiveAllyAlert(AActor* SpottedPlayer, const FVector& 
 	// An ally's alarm outranks quietly watching a suspect.
 	StopWatchingSuspect(false);
 
-	StartInvestigation(TargetLocation, 100.0f);
+	StartInvestigation(TargetLocation, 100.0f, true);
 }
 
 void AStateAIController::PerformCombatAttack()
@@ -494,6 +517,18 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 			return;
 		}
 		if (bIsGoliath && Stimulus.Tag == UBiometricsComponent::NoiseTagBreathing) return;
+
+		const bool bIsEnforcer = EnemyArchetype == EEnemyArchetype::HumanEnforcer;
+		if (Stimulus.Tag == UBiometricsComponent::NoiseTagSprint)
+		{
+			if (bIsEnforcer) HandleSprintHeard(Actor, Stimulus.StimulusLocation);
+			return;
+		}
+		if (bIsEnforcer && Stimulus.Tag == UTacticalComponent::NoiseTagGunshot)
+		{
+			HandleGunshotHeard(Actor, Stimulus.StimulusLocation);
+			return;
+		}
 
 		// Staring at a suspect in a Watched area: a noise does not pull the Enforcer away.
 		if (TargetPlayer == nullptr && !bSuspectAttention)
@@ -801,6 +836,24 @@ void AStateAIController::ChaseUpdate()
 	}
 }
 
+bool AStateAIController::FindSpotNextTo(const FVector& Location, FVector& OutPoint) const
+{
+	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!NavSys) return false;
+
+	// The default extent is the one MoveTo itself uses.
+	const FNavAgentProperties& Agent = GetNavAgentPropertiesRef();
+	FNavLocation Found;
+	if (NavSys->ProjectPointToNavigation(Location, Found, INVALID_NAVEXTENT, &Agent)) return false;
+
+	// Low enough to skip the floor below and the top of the props.
+	const FVector SearchExtent(200.0, 200.0, 150.0);
+	if (!NavSys->ProjectPointToNavigation(Location, Found, SearchExtent, &Agent)) return false;
+
+	OutPoint = Found.Location;
+	return true;
+}
+
 float AStateAIController::GetChaseAcceptanceRadius() const
 {
 	return ArrestRange > 0.0f ? FMath::Max(60.0f, ArrestRange - 50.0f) : FMath::Max(80.0f, AttackRange - 50.0f);
@@ -842,6 +895,7 @@ void AStateAIController::EngageTarget(AActor* Target, UBiometricsComponent* BioC
 	SetDangerContribution(BioComp);
 	TargetPlayer = Target;
 	bIsInvestigating = false;
+	bRushInvestigation = false;
 
 	TriggerDroneScanner(false);
 	GetWorldTimerManager().ClearTimer(PatrolTimerHandle);
@@ -940,8 +994,72 @@ void AStateAIController::EngageFromSuspicion(AActor* Player)
 	}
 }
 
-void AStateAIController::StartInvestigation(const FVector& Location, float AcceptanceRadius)
+void AStateAIController::HandleGunshotHeard(AActor* Shooter, const FVector& Location)
 {
+	if (TargetPlayer != nullptr || bInterrogating) return;
+
+	// Every Enforcer that watches the shooter engages in here, this one too.
+	if (UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(Shooter))
+	{
+		Suspicion->ReportGunshotHeard();
+	}
+	if (TargetPlayer != nullptr) return;
+
+	if (SeesActor(*Shooter))
+	{
+		EngageFromSuspicion(Shooter);
+		return;
+	}
+
+	// The next shot from the same place: keep running, or keep looking around.
+	if (IsRushing() && FVector::DistSquared(Location, InvestigateLocation) < FMath::Square(CNHearingUtil::SameSpotRadius)) return;
+
+	const double Distance = GetPawn() ? FVector::Dist(GetPawn()->GetActorLocation(), Location) : 0.0;
+	UE_LOG(LogCNAI, Log, TEXT("%s heard a shot %.0f m away, running there"), *GetNameSafe(GetPawn()), Distance / 100.0);
+
+	// A shot outranks staring at somebody.
+	StopWatchingSuspect(false);
+	StartInvestigation(Location, -1.0f, true);
+}
+
+void AStateAIController::HandleSprintHeard(AActor* Runner, const FVector& Location)
+{
+	if (TargetPlayer != nullptr || bInterrogating || !GetPawn()) return;
+	if (FMath::Abs(Location.Z - GetPawn()->GetActorLocation().Z) > CNHearingUtil::MaxStepHeight) return;
+
+	if (UCNSuspicionComponent* Suspicion = UCNSuspicionComponent::FindOn(Runner))
+	{
+		Suspicion->ReportRunningHeard();
+	}
+
+	// He sees who is running: the suspicion meter decides.
+	if (bSuspectAttention || SeesActor(*Runner)) return;
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bWasInvestigating = bIsInvestigating;
+	if (bWasInvestigating && (Now < NextStepMoveTime
+		|| FVector::DistSquared(Location, InvestigateLocation) < FMath::Square(CNHearingUtil::SameSpotRadius))) return;
+
+	NextStepMoveTime = Now + CNHearingUtil::StepMoveInterval;
+	StartInvestigation(Location);
+
+	if (!bWasInvestigating)
+	{
+		UE_LOG(LogCNAI, Log, TEXT("%s heard running steps at %s, investigating"), *GetNameSafe(GetPawn()), *Location.ToCompactString());
+		UCNMessageSubsystem::SendHUD(this, LOCTEXT("SprintHeard", "CAUTION: AN ENFORCER HEARD YOU RUNNING"), ECNMessageSeverity::Warning, 3.0f);
+	}
+}
+
+bool AStateAIController::SeesActor(const AActor& Actor) const
+{
+	return AIPerceptionComp && AIPerceptionComp->HasActiveStimulus(Actor, UAISense::GetSenseID<UAISense_Sight>());
+}
+
+void AStateAIController::StartInvestigation(const FVector& Location, float AcceptanceRadius, bool bRush)
+{
+	// A quieter noise on the way does not slow him down.
+	bRushInvestigation = bRush || IsRushing();
+
 	// S7: the tree walks there itself.
 	if (GetBrainTree())
 	{

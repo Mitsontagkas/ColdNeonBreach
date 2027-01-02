@@ -15,6 +15,7 @@
 
 const FName UBiometricsComponent::NoiseTagPulse(TEXT("Heartbeat"));
 const FName UBiometricsComponent::NoiseTagBreathing(TEXT("HeavyBreathing"));
+const FName UBiometricsComponent::NoiseTagSprint(TEXT("Sprint"));
 
 namespace CNPulseUtil
 {
@@ -165,6 +166,7 @@ void UBiometricsComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	}
 
 	UpdatePulseNoise(DeltaTime);
+	UpdateSprintNoise(DeltaTime, CurrentSpeed);
 
 	//  (Exhaustion Hysteresis)
 	if (CurrentBPM >= ExhaustionBPMThreshold && !bIsExhausted)
@@ -320,6 +322,26 @@ void UBiometricsComponent::GetBreathPose(FRotator& Chest, FRotator& Neck, FVecto
 	Chest = FRotator(0.0f, -Tilt, ShiverAngle * Shiver);
 	Neck = FRotator(0.0f, 0.7f * Tilt, -0.5f * ShiverAngle * Shiver);
 	Shoulders = FVector(0.0f, 0.0f, (Lift + ColdShoulderLift * ColdAmount) * BreathWeight + 0.2f * Shiver);
+}
+
+void UBiometricsComponent::UpdateSprintNoise(float DeltaTime, float Speed)
+{
+	if (Speed < SprintSpeedThreshold || SprintNoiseRadius <= 0.0f || bIsHiding)
+	{
+		// The first step of the next run is heard at once.
+		SprintNoiseTimer = SprintNoiseInterval;
+		return;
+	}
+
+	SprintNoiseTimer += DeltaTime;
+	if (SprintNoiseTimer < SprintNoiseInterval) return;
+	SprintNoiseTimer = 0.0f;
+
+	// Perception keeps one noise per source, the louder one: a step must never replace a shot of the same frame.
+	// The loudness also scales the range, so it is divided out again.
+	constexpr float Loudness = 0.5f;
+	AActor* Owner = GetOwner();
+	UAISense_Hearing::ReportNoiseEvent(GetWorld(), Owner->GetActorLocation(), Loudness, Owner, SprintNoiseRadius / Loudness, NoiseTagSprint);
 }
 
 bool UBiometricsComponent::CanPlayerMove() const
