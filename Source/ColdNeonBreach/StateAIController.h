@@ -124,6 +124,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "AI|State")
 	bool IsSearching() const { return bIsInvestigating && bSearching; }
 
+	/** After a shot, an alarm or a lost chase, until he gives up. Running steps alone do not count. */
+	bool IsHuntingPlayer() const { return bIsInvestigating && (bRushInvestigation || bSearching || SearchPointsLeft > 0); }
+
 	/** S1: stopped and staring at a Suspicious player inside a Watched area (no chase yet). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bSuspectAttention = false;

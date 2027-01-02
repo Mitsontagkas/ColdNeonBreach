@@ -120,7 +120,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Levels", meta = (ClampMin = "0", ClampMax = "99"))
 	float CalmThreshold = 30.0f;
 
-	/** Alert -> Suspicious below this value, once no Enforcer is chasing you any more. */
+	/** Alert -> Suspicious below this value, once no Enforcer is chasing you or searching for you any more. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Levels", meta = (ClampMin = "0", ClampMax = "99"))
 	float AlertResetThreshold = 50.0f;
 
@@ -224,7 +224,7 @@ private:
 
 	float ComputeGainPerSecond(const TArray<AStateAIController*>& Seeing) const;
 	bool IsUsingWeaponInView(const TArray<AStateAIController*>& Seeing);
-	bool IsAnyoneChasingOwner() const;
+	bool IsAnyoneAfterOwner() const;
 
 	void ApplySuspicion(float NewSuspicion, bool bForceBroadcast = false);
 	void UpdateLevel();
