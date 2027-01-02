@@ -90,6 +90,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Gains", meta = (ClampMin = "0"))
 	float HackingGainPerSecond = 30.0f;
 
+	/** An Enforcer hears you run inside Watched, but nobody sees you. In view RunGainPerSecond counts instead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Gains", meta = (ClampMin = "0"))
+	float HeardRunGainPerSecond = 12.0f;
+
+	/** A shot that an Enforcer heard raises the Alert, and the meter stays full for this long. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Decay", meta = (ClampMin = "0", Units = "s"))
+	float GunshotAlertSeconds = 15.0f;
+
 	/** Aiming or firing the stun gun in view of an Enforcer inside Watched = instant 100%. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspicion|Gains")
 	bool bWeaponInstantAlert = true;
@@ -178,6 +186,10 @@ public:
 	/** S3: no decay for this long. Repeated while an Enforcer walks up to the player. */
 	void HoldDecay(float Seconds) { DecayHoldLeft = FMath::Max(DecayHoldLeft, Seconds); }
 
+	// Called by AStateAIController when an Enforcer hears you.
+	void ReportGunshotHeard();
+	void ReportRunningHeard();
+
 	// Called by AStateAIController (Enforcers) when they start / stop seeing you inside Watched.
 	void AddWatcher(AStateAIController* Watcher);
 	void RemoveWatcher(AStateAIController* Watcher);
@@ -195,6 +207,9 @@ private:
 	float TimeSinceGain = 0.0f;
 	bool bFrozen = false;
 	float DecayHoldLeft = 0.0f;
+	/** > 0 = an Enforcer heard running steps a moment ago. */
+	float HeardRunLeft = 0.0f;
+	double LastShotMessageTime = -1000.0;
 	float LastBroadcastSuspicion = -1.0f;
 	int32 LastAmmo = INDEX_NONE;
 

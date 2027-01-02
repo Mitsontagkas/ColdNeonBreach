@@ -58,6 +58,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Cooperation")
 	float AlertBroadcastRadius = 3000.0f;
 
+	/** An Enforcer that spots the player calls other Enforcers this far away. Everybody else uses AlertBroadcastRadius. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Cooperation", meta = (Units = "cm"))
+	float EnforcerCallRadius = 4500.0f;
+
 	// combat settings
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Combat")
@@ -98,6 +102,10 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
 	bool bIsInvestigating = false;
+
+	/** On the way to a shot or to an ally's alarm: run, do not walk. The pawn's Blueprint sets the speed. */
+	UFUNCTION(BlueprintPure, Category = "AI|State")
+	bool IsRushing() const { return bIsInvestigating && bRushInvestigation; }
 
 	/** S1: stopped and staring at a Suspicious player inside a Watched area (no chase yet). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|State")
@@ -160,9 +168,19 @@ public:
 	/** Called by every FSM state that takes over (investigate, watch, chase, stun, death), before it moves the pawn. */
 	void StopPatrolTree();
 	void ChaseUpdate();
-	/** Drops the patrol and walks to Location; OnMoveCompleted scans there and then resumes the patrol. */
-	void StartInvestigation(const FVector& Location, float AcceptanceRadius = -1.0f);
+	/** Drops the patrol and walks to Location; OnMoveCompleted scans there and then resumes the patrol. bRush = run. */
+	void StartInvestigation(const FVector& Location, float AcceptanceRadius = -1.0f, bool bRush = false);
 	void FinishInvestigation();
+
+	/** An Enforcer heard a shot: Alert, and run there. */
+	void HandleGunshotHeard(AActor* Shooter, const FVector& Location);
+	/** An Enforcer heard running steps: the meter rises inside Watched, and he comes to look. */
+	void HandleSprintHeard(AActor* Runner, const FVector& Location);
+	/** Perception sees Actor right now. It reports only changes, so a player in view gives no new sight event. */
+	bool SeesActor(const AActor& Actor) const;
+	bool bRushInvestigation = false;
+	/** World time from which running steps may change the walking goal again. */
+	double NextStepMoveTime = 0.0;
 
 	/** S6: Goliath heard the player's pulse. Follows it without restarting the walk at every beat. */
 	void HandlePulseHeard(const FVector& Location);
@@ -195,6 +213,8 @@ public:
 
 	/** Sight radius and cone half-angle per archetype (GDD 4.1/4.2), set in OnPossess. */
 	void ApplySightMetrics(float Radius, float HalfAngleDegrees);
+	/** Upper limit for every noise. The range of each noise is set where it is made. */
+	void ApplyHearingRange(float Range);
 	void TriggerDroneScanner(bool bEnable);
 	void TriggerPawnCombatEvent(FName EventName);
 	bool IsPawnIncapacitated() const;
