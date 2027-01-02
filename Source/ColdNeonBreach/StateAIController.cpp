@@ -801,6 +801,24 @@ void AStateAIController::ChaseUpdate()
 	}
 }
 
+bool AStateAIController::FindSpotNextTo(const FVector& Location, FVector& OutPoint) const
+{
+	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!NavSys) return false;
+
+	// The default extent is the one MoveTo itself uses.
+	const FNavAgentProperties& Agent = GetNavAgentPropertiesRef();
+	FNavLocation Found;
+	if (NavSys->ProjectPointToNavigation(Location, Found, INVALID_NAVEXTENT, &Agent)) return false;
+
+	// Low enough to skip the floor below and the top of the props.
+	const FVector SearchExtent(200.0, 200.0, 150.0);
+	if (!NavSys->ProjectPointToNavigation(Location, Found, SearchExtent, &Agent)) return false;
+
+	OutPoint = Found.Location;
+	return true;
+}
+
 float AStateAIController::GetChaseAcceptanceRadius() const
 {
 	return ArrestRange > 0.0f ? FMath::Max(60.0f, ArrestRange - 50.0f) : FMath::Max(80.0f, AttackRange - 50.0f);

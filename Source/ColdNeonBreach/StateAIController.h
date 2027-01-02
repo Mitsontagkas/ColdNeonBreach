@@ -145,6 +145,12 @@ public:
 	/** Enforcer saw the player inside a Watched area: feed the suspicion meter instead of engaging. */
 	void BeginWatchingSuspect(UCNSuspicionComponent* Suspicion);
 
+	/**
+	 * A MoveTo fails at once when its goal is off the NavMesh, e.g. in a passage that is too narrow for an Enforcer.
+	 * True = Location is such a place, and OutPoint is the closest spot next to it where this pawn can stand.
+	 */
+	bool FindSpotNextTo(const FVector& Location, FVector& OutPoint) const;
+
 	/** Arrest when the target is within ArrestRange and visible. True if the run ended. */
 	bool TryArrestTarget();
 

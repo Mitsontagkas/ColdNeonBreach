@@ -148,7 +148,9 @@ void FCNEnforcerCall::SendResponder(const AActor& Caller)
 	else if (bFirstCall || !AI->bIsInvestigating)
 	{
 		// He sees the player on the way, and the suspicion meter makes him stop and ask.
-		AI->ReceiveAllyAlert(Pawn, Pawn->GetActorLocation());
+		FVector Goal = Pawn->GetActorLocation();
+		AI->FindSpotNextTo(Goal, Goal);
+		AI->ReceiveAllyAlert(Pawn, Goal);
 	}
 }
 

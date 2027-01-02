@@ -30,6 +30,9 @@ namespace CNInterrogatorUtil
 	 */
 	constexpr float WalkAcceptance = 50.0f;
 
+	/** The same for a player in a passage that is too narrow for the Enforcer: he walks up to its entrance. */
+	constexpr float SpotAcceptance = 10.0f;
+
 	/** An Enforcer that is still not asking writes the reason to the log this often. */
 	constexpr float WaitLogSeconds = 5.0f;
 
@@ -170,7 +173,15 @@ void UCNInterrogatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	if (AI->GetMoveStatus() == EPathFollowingStatus::Idle && TimeToNextMove <= 0.0f)
 	{
 		TimeToNextMove = CNInterrogatorUtil::MoveRetrySeconds;
-		AI->MoveToActor(Suspect, CNInterrogatorUtil::WalkAcceptance, false);
+		FVector Spot;
+		if (AI->FindSpotNextTo(Suspect->GetActorLocation(), Spot))
+		{
+			AI->MoveToLocation(Spot, CNInterrogatorUtil::SpotAcceptance, false);
+		}
+		else
+		{
+			AI->MoveToActor(Suspect, CNInterrogatorUtil::WalkAcceptance, false);
+		}
 	}
 
 	TimeToWaitLog -= DeltaTime;
