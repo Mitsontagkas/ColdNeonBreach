@@ -150,8 +150,9 @@ void UCNCheckpointSubsystem::HandlePostWorldInit(UWorld* World, const UWorld::In
 	// Only real game worlds with their own world context (skips editor previews and streamed sublevel packages).
 	if (!World || !World->IsGameWorld() || !GEngine || !GEngine->GetWorldContextFromWorld(World)) return;
 
-	// Every map load is a fresh run: no fail is active any more.
+	// Every map load is a fresh run: no fail and no ending is active any more.
 	ActiveFail = ECNFailState::None;
+	bEnding = false;
 	SpawnWaitElapsed = 0.0f;
 
 	const FString MapName = CNCheckpointUtil::CheckpointMapName(World);
@@ -294,6 +295,12 @@ bool UCNCheckpointSubsystem::TriggerFail(ECNFailState Cause, AActor* FailInstiga
 {
 	if (Cause == ECNFailState::None || IsFailActive()) return false;
 
+	if (bEnding)
+	{
+		UE_LOG(LogCNGame, Log, TEXT("Fail %s by %s ignored (ending)"), CNCheckpointUtil::FailStateName(Cause), *GetNameSafe(FailInstigator));
+		return false;
+	}
+
 	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 	const APawn* PlayerPawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
 	UBiometricsComponent* Bio = PlayerPawn ? PlayerPawn->FindComponentByClass<UBiometricsComponent>() : nullptr;
@@ -358,6 +365,33 @@ void UCNCheckpointSubsystem::RetryFromCheckpoint()
 	const FString LevelName = UGameplayStatics::GetCurrentLevelName(World, true);
 	UE_LOG(LogCNGame, Log, TEXT("Retry: reloading %s at checkpoint %s"), *LevelName, *CurrentId.ToString());
 	UGameplayStatics::OpenLevel(World, FName(*LevelName));
+}
+
+// -------------------------------------------------------------------------------------------------
+// Ending
+// -------------------------------------------------------------------------------------------------
+
+bool UCNCheckpointSubsystem::BeginEnding()
+{
+	if (IsFailActive())
+	{
+		UE_LOG(LogCNGame, Warning, TEXT("Ending: not started, the run already failed (%s)"), CNCheckpointUtil::FailStateName(ActiveFail));
+		return false;
+	}
+	if (bEnding) return true;
+
+	bEnding = true;
+
+	// Same as a fail: input, hacking, the Codex and AI targeting already stop on bHasPassedOut.
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	const APawn* PlayerPawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
+	if (UBiometricsComponent* Bio = PlayerPawn ? PlayerPawn->FindComponentByClass<UBiometricsComponent>() : nullptr)
+	{
+		Bio->Incapacitate();
+	}
+
+	UE_LOG(LogCNGame, Log, TEXT("Ending: started, fails are ignored until the next map load"));
+	return true;
 }
 
 // -------------------------------------------------------------------------------------------------
