@@ -118,6 +118,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Checkpoint|Fail")
 	void RetryFromCheckpoint();
 
+	// --- Ending ---
+
+	/**
+	 * The slice is won: takes the player out of play (bHasPassedOut) without a fail screen, and from now on
+	 * TriggerFail is ignored, so nothing can fail the run during the ending cinematic. Call it from
+	 * ACNExtractionPoint::OnExtractionCompleted, right before the Level Sequence plays. Any map load resets it.
+	 * Returns false when a fail screen is already open: do not play the ending then.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Checkpoint|Ending")
+	bool BeginEnding();
+
+	UFUNCTION(BlueprintPure, Category = "Checkpoint|Ending")
+	bool IsEnding() const { return bEnding; }
+
 	UPROPERTY(BlueprintAssignable, Category = "Checkpoint|Events")
 	FOnCNFailStateSignature OnFailStateTriggered;
 
@@ -160,6 +174,7 @@ private:
 	float ExtractionProgress = 0.0f;
 
 	ECNFailState ActiveFail = ECNFailState::None;
+	bool bEnding = false;
 	TMap<FString, int32> FailCounts;
 
 	FDelegateHandle PostWorldInitHandle;
