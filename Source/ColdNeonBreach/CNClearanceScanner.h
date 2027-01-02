@@ -3,13 +3,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CNEnforcerCall.h"
 #include "CNInterrogatorComponent.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "CNClearanceScanner.generated.h"
 
 class APawn;
-class AStateAIController;
 class UBiometricsComponent;
 class UBoxComponent;
 class UCNSuspicionComponent;
@@ -25,7 +25,7 @@ class UStaticMeshComponent;
  * bar opens.
  *
  * Wrong answer, no answer or a high pulse is not an arrest: the nearest Enforcer that asks questions
- * (UCNInterrogatorComponent) walks over. If the player passes that interrogation, the gates open. If nobody comes in
+ * (UCNInterrogatorComponent) walks over, and the player has to wait for him. If the player passes that interrogation, the gates open. If nobody comes in
  * AlarmSeconds, the scanner asks again, so the player can never get stuck.
  *
  * Place the actor on the floor at the platform side of the gate, with its arrow (X) in the walking direction. The bar
@@ -86,7 +86,7 @@ public:
 
 	/** After this long without an interrogation the scanner is ready to ask again. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scanner|Alarm", meta = (ClampMin = "5", Units = "s"))
-	float AlarmSeconds = 60.0f;
+	float AlarmSeconds = 40.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scanner|Alarm", meta = (ClampMin = "0", Units = "cm"))
 	float ResponderRadius = 8000.0f;
@@ -159,7 +159,7 @@ private:
 		Asking,
 		/** The player's voice is playing, the result follows. */
 		Answering,
-		/** An Enforcer is on the way. The player is free to move. */
+		/** An Enforcer is on the way, the player waits for him (FCNEnforcerCall). */
 		Alarm,
 		Open
 	};
@@ -185,7 +185,6 @@ private:
 	void BroadcastQuestion() const;
 	void ResolveAnswer();
 	void RaiseAlarm(const FText& HUDReason, const TCHAR* LogReason);
-	AStateAIController* FindResponder(const FVector& Location) const;
 
 	/** Gives the controls back and hides the panel. */
 	void ReleasePlayer();
@@ -196,6 +195,7 @@ private:
 	void UpdateLight() const;
 
 	EState State = EState::Idle;
+	FCNEnforcerCall EnforcerCall;
 	float TimeLeft = 0.0f;
 	/** Keys are ignored for a moment after the question appears. */
 	float InputLockLeft = 0.0f;

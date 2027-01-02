@@ -23,6 +23,16 @@ namespace CNInterrogatorUtil
 	/** The player must be on the same floor. */
 	constexpr float MaxHeightDifference = 150.0f;
 
+	/**
+	 * The walk itself goes closer than StopDistance: bArrived ends it. Path following adds the radius of the player and
+	 * measures from the end of the path, so a walk that ends near StopDistance can stop just outside of bArrived for good.
+	 * It also brings the Enforcer around a corner that hides the player.
+	 */
+	constexpr float WalkAcceptance = 50.0f;
+
+	/** An Enforcer that is still not asking writes the reason to the log this often. */
+	constexpr float WaitLogSeconds = 5.0f;
+
 	/** A finished or failed walk is ordered again this often. */
 	constexpr float MoveRetrySeconds = 0.5f;
 
@@ -138,7 +148,8 @@ void UCNInterrogatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	const bool bArrived = ToSuspect.Size2D() <= StopDistance + CNInterrogatorUtil::ArriveTolerance
 		&& FMath::Abs(ToSuspect.Z) <= CNInterrogatorUtil::MaxHeightDifference;
 
-	if (bArrived && AI->LineOfSightTo(Suspect))
+	const bool bCanSee = AI->LineOfSightTo(Suspect);
+	if (bArrived && bCanSee)
 	{
 		// The subsystem stops the walk.
 		ApproachController.Reset();
@@ -150,6 +161,7 @@ void UCNInterrogatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	{
 		ApproachController = AI;
 		TimeToNextMove = 0.0f;
+		TimeToWaitLog = CNInterrogatorUtil::WaitLogSeconds;
 		UE_LOG(LogCNAI, Log, TEXT("%s walks up to %s to ask questions"), *GetNameSafe(GetOwner()), *GetNameSafe(Suspect));
 		UCNMessageSubsystem::SendHUD(this, LOCTEXT("Approach", "ENFORCER APPROACHING: STAND STILL AND CALM YOUR PULSE"), ECNMessageSeverity::Warning, 3.0f);
 	}
@@ -158,8 +170,16 @@ void UCNInterrogatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	if (AI->GetMoveStatus() == EPathFollowingStatus::Idle && TimeToNextMove <= 0.0f)
 	{
 		TimeToNextMove = CNInterrogatorUtil::MoveRetrySeconds;
-		// bStopOnOverlap false: StopDistance is measured between the centres, like bArrived.
-		AI->MoveToActor(Suspect, StopDistance, false);
+		AI->MoveToActor(Suspect, CNInterrogatorUtil::WalkAcceptance, false);
+	}
+
+	TimeToWaitLog -= DeltaTime;
+	if (TimeToWaitLog <= 0.0f)
+	{
+		TimeToWaitLog = CNInterrogatorUtil::WaitLogSeconds;
+		UE_LOG(LogCNAI, Log, TEXT("%s is still on the way: %.0f cm from the player (asks at %.0f), height %.0f, sees them %d, walking %d"),
+			*GetNameSafe(GetOwner()), ToSuspect.Size2D(), StopDistance + CNInterrogatorUtil::ArriveTolerance, ToSuspect.Z,
+			bCanSee ? 1 : 0, AI->GetMoveStatus() == EPathFollowingStatus::Moving ? 1 : 0);
 	}
 
 	// Once it walks over, standing calm does not send it back. If it cannot reach the player, the meter drops as usual.
