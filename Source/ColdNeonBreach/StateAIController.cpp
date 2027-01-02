@@ -42,6 +42,18 @@ namespace CNHearingUtil
 	constexpr double MaxStepHeight = 250.0;
 }
 
+namespace CNSearchUtil
+{
+	/** Random points to choose from. */
+	constexpr int32 NumCandidates = 8;
+
+	/** A point closer than this to the Enforcer is no search (cm). */
+	constexpr double MinDistance = 300.0;
+
+	/** Several Enforcers run to the same place and block each other: this close counts as arrived (cm). */
+	constexpr double ArrivedDistance = 400.0;
+}
+
 AStateAIController::AStateAIController()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -598,6 +610,7 @@ void AStateAIController::OnTargetDetected(AActor* Actor, FAIStimulus Stimulus)
 					TargetPlayer = nullptr;
 					bIsInvestigating = true;
 					InvestigateLocation = Stimulus.StimulusLocation;
+					PrepareSearch(InvestigateLocation);
 
 					ClearFocus(EAIFocusPriority::Gameplay);
 					StopMovement();
@@ -1059,6 +1072,17 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 {
 	// A quieter noise on the way does not slow him down.
 	bRushInvestigation = bRush || IsRushing();
+	if (bRushInvestigation)
+	{
+		PrepareSearch(Location);
+	}
+	else
+	{
+		// Running steps move a search that is already going on, but do not start one.
+		if (!bIsInvestigating) SearchPointsLeft = 0;
+		SearchOrigin = Location;
+		bSearching = false;
+	}
 
 	// S7: the tree walks there itself.
 	if (GetBrainTree())
@@ -1085,7 +1109,10 @@ void AStateAIController::StartInvestigation(const FVector& Location, float Accep
 	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
 	TriggerDroneScanner(false);
 
-	MoveToLocation(Location, AcceptanceRadius);
+	// A shot from a passage that is too narrow for him: he runs to its entrance.
+	FVector Goal = Location;
+	if (bRushInvestigation) FindSpotNextTo(Location, Goal);
+	MoveToLocation(Goal, AcceptanceRadius);
 }
 
 void AStateAIController::HandlePulseHeard(const FVector& Location)
@@ -1114,9 +1141,82 @@ void AStateAIController::HandlePulseHeard(const FVector& Location)
 	}
 }
 
+void AStateAIController::PrepareSearch(const FVector& Location)
+{
+	SearchPointsLeft = EnemyArchetype == EEnemyArchetype::HumanEnforcer ? SearchPoints : 0;
+	SearchOrigin = Location;
+	bSearching = false;
+}
+
+bool AStateAIController::MoveToNextSearchPoint()
+{
+	if (!bIsInvestigating || SearchPointsLeft <= 0 || IsPawnIncapacitated()) return false;
+	--SearchPointsLeft;
+
+	FVector Point;
+	if (!FindSearchPoint(Point)) return false;
+
+	// Set first: a move that ends at once calls OnMoveCompleted from inside MoveToLocation.
+	bSearching = true;
+	bRushInvestigation = false;
+	InvestigateLocation = Point;
+	UE_LOG(LogCNAI, Log, TEXT("%s searches at %s, %d more point(s)"), *GetNameSafe(GetPawn()), *Point.ToCompactString(), SearchPointsLeft);
+
+	TriggerDroneScanner(false);
+	return MoveToLocation(Point) != EPathFollowingRequestResult::Failed;
+}
+
+bool AStateAIController::FindSearchPoint(FVector& OutPoint) const
+{
+	const APawn* MyPawn = GetPawn();
+	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!MyPawn || !NavSys) return false;
+
+	// The player may have fired from a place without NavMesh. This Enforcer stands as close as he could get.
+	FNavLocation Origin;
+	if (!NavSys->ProjectPointToNavigation(SearchOrigin, Origin, FVector(200.0, 200.0, 200.0)))
+	{
+		Origin.Location = MyPawn->GetNavAgentLocation();
+	}
+
+	TArray<FVector> Taken;
+	Taken.Add(MyPawn->GetActorLocation());
+	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
+	{
+		if (*It != this && It->GetPawn() && It->bIsInvestigating) Taken.Add(It->InvestigateLocation);
+	}
+
+	double BestDistSq = FMath::Square(CNSearchUtil::MinDistance);
+	bool bFound = false;
+	for (int32 i = 0; i < CNSearchUtil::NumCandidates; ++i)
+	{
+		FNavLocation Candidate;
+		if (!NavSys->GetRandomReachablePointInRadius(Origin.Location, SearchRadius, Candidate)) continue;
+
+		double NearestSq = TNumericLimits<double>::Max();
+		for (const FVector& Spot : Taken)
+		{
+			NearestSq = FMath::Min(NearestSq, FVector::DistSquared2D(Candidate.Location, Spot));
+		}
+		// Another Enforcer may leave no free place: then take the best of them, but never the own feet.
+		if (NearestSq > BestDistSq)
+		{
+			BestDistSq = NearestSq;
+			OutPoint = Candidate.Location;
+			bFound = true;
+		}
+	}
+	return bFound;
+}
+
 void AStateAIController::FinishInvestigation()
 {
+	if (MoveToNextSearchPoint()) return;
+
+	// A move that failed at once has started it again.
+	GetWorldTimerManager().ClearTimer(InvestigateTimerHandle);
 	bIsInvestigating = false;
+	bSearching = false;
 	ResumePatrol();
 }
 
@@ -1142,7 +1242,10 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 	StopMovement();
 	TriggerDroneScanner(true);
 
-	if (!Result.IsSuccess())
+	// An Enforcer that is blocked close to the goal, or on the way to a search point, looks around from where he is.
+	const bool bLooksFromHere = IsSearching() || (bIsInvestigating && SearchPointsLeft > 0 && GetPawn()
+		&& FVector::DistSquared2D(GetPawn()->GetActorLocation(), InvestigateLocation) < FMath::Square(CNSearchUtil::ArrivedDistance));
+	if (!Result.IsSuccess() && !bLooksFromHere)
 	{
 		GetWorldTimerManager().SetTimer(PatrolTimerHandle, this, &AStateAIController::ResumePatrol, 1.0f, false);
 		return;
@@ -1150,7 +1253,8 @@ void AStateAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 
 	if (bIsInvestigating)
 	{
-		GetWorldTimerManager().SetTimer(InvestigateTimerHandle, this, &AStateAIController::FinishInvestigation, ScanDuration, false);
+		GetWorldTimerManager().SetTimer(InvestigateTimerHandle, this, &AStateAIController::FinishInvestigation,
+			bSearching ? SearchLookSeconds : ScanDuration, false);
 		return;
 	}
 
