@@ -163,6 +163,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Combat")
 	float WeaponRange = 3500.0f;
 
+	/** How far Enforcers hear a shot. Drones and the Goliath hear up to 2000 cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Weapon", meta = (ClampMin = "0", Units = "cm"))
+	float GunshotNoiseRadius = 4500.0f;
+
+	/** Tag of the noise of a shot. For an Enforcer it proves guilt (AStateAIController::HandleGunshotHeard). */
+	static const FName NoiseTagGunshot;
+
 	/** Impulse (kg*cm/s) applied at the hit point of any simulating body that is shot (crates, constrained props). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical|Combat", meta = (ClampMin = "0"))
 	float WeaponImpulse = 6000.0f;
