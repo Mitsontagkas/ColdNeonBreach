@@ -7,6 +7,9 @@
 // Event Dispatchers (Delegates) για το UI και το Blueprint του χαρακτήρα
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnBPMChangedSignature, float, NewBPM, bool, bExhausted);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPlayerPassedOutSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCNColdBreathSignature, float, Cold);
+
+class ACNColdVolume;
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COLDNEONBREACH_API UBiometricsComponent : public UActorComponent
@@ -105,6 +108,70 @@ public:
 	static const FName NoiseTagPulse;
 	static const FName NoiseTagBreathing;
 
+	// --- Procedural breathing (animation only). The AnimBP reads GetBreathPose() every frame. ---
+
+	/** Breaths per minute at BaseBPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "1", ClampMax = "60"))
+	float BreathsPerMinuteAtRest = 14.0f;
+
+	/** Breaths per minute at MaxBPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "1", ClampMax = "60"))
+	float BreathsPerMinuteAtMax = 45.0f;
+
+	/** Slow and deep while calibrating. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "1", ClampMax = "60"))
+	float BreathsPerMinuteCalibrating = 8.0f;
+
+	/** How far the chest tilts from empty to full lungs at BaseBPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "15", Units = "deg"))
+	float ChestTiltAtRest = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "15", Units = "deg"))
+	float ChestTiltAtMax = 6.0f;
+
+	/** How far the shoulders rise from empty to full lungs at BaseBPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "8", Units = "cm"))
+	float ShoulderLiftAtRest = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "8", Units = "cm"))
+	float ShoulderLiftAtMax = 2.5f;
+
+	/** Extra breaths per minute in full cold. The breaths also get shallower. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "30"))
+	float ColdExtraBreathsPerMinute = 8.0f;
+
+	/** Shiver of the chest in full cold, in bursts. 0 = no shivering. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "5", Units = "deg"))
+	float ShiverAngle = 1.0f;
+
+	/** Shoulders held up in full cold. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Biometrics|Breathing", meta = (ClampMin = "0", ClampMax = "8", Units = "cm"))
+	float ColdShoulderLift = 1.5f;
+
+	/** 0 = warm, 1 = full cold. Follows the ACNColdVolume around the player in a few seconds. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Biometrics|Breathing")
+	float ColdAmount = 0.0f;
+
+	/** 0 = empty lungs, 1 = full. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Biometrics|Breathing")
+	float LungFill = 0.0f;
+
+	/** Each time the player breathes out in the cold. Spawn the vapor at the head here. */
+	UPROPERTY(BlueprintAssignable, Category = "Biometrics|Events")
+	FOnCNColdBreathSignature OnColdBreath;
+
+	/**
+	 * What to add to the pose, for three kinds of Transform (Modify) Bone nodes, all Add to Existing:
+	 * Chest = rotation of spine_05 in Bone Space, Neck = rotation of neck_01 in Bone Space (keeps the head steady),
+	 * Shoulders = translation of clavicle_l and clavicle_r in Component Space.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Biometrics|Breathing")
+	void GetBreathPose(FRotator& Chest, FRotator& Neck, FVector& Shoulders) const;
+
+	// Called by ACNColdVolume.
+	void AddColdVolume(const ACNColdVolume* Volume);
+	void RemoveColdVolume(const ACNColdVolume* Volume);
+
 	// --- Running noise. Only Enforcers react to it. ---
 
 	/** How far running steps are heard. Running = at or above SprintSpeedThreshold, the speed that also raises the BPM. */
@@ -173,6 +240,22 @@ private:
 	/** Reports the pulse as a noise every PulseInterval while it is audible. */
 	void UpdatePulseNoise(float DeltaTime);
 	float PulseNoiseTimer = 0.0f;
+
+	TArray<TWeakObjectPtr<const ACNColdVolume>> ColdVolumes;
+
+	void UpdateCold(float DeltaTime);
+
+	/** Moves LungFill. Also runs in god mode. */
+	void UpdateBreath(float DeltaTime);
+
+	/** Position in the current breath: in from 0 to InhaleShare, out from there to 1. */
+	float BreathPhase = 0.0f;
+	bool bBreathHeld = false;
+	/** 0-1 between the AtRest and the AtMax sizes, smoothed so a BPM jump does not snap the pose. */
+	float BreathDepth = 0.0f;
+	/** Fades the whole effect out when the player is out of play. */
+	float BreathWeight = 1.0f;
+	float ShiverTime = 0.0f;
 
 	void UpdateSprintNoise(float DeltaTime, float Speed);
 	float SprintNoiseTimer = 0.0f;

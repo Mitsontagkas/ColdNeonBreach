@@ -4,9 +4,11 @@
 #include "GameFramework/Actor.h"
 #include "Perception/AISense_Hearing.h"
 #include "CNCheckpointSubsystem.h"
+#include "CNColdVolume.h"
 #include "CNSuspicionComponent.h"
 #include "ColdNeonBreach.h"
 #include "DrawDebugHelpers.h"
+#include "Engine/Engine.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -40,6 +42,23 @@ namespace CNPulseUtil
 #endif
 }
 
+namespace CNBreathUtil
+{
+	/** Share of a breath spent breathing in. */
+	constexpr float InhaleShare = 0.4f;
+	constexpr float ShiverHz = 8.0f;
+	/** Below this cold the breath is not visible. */
+	constexpr float MinVaporCold = 0.2f;
+
+	static TAutoConsoleVariable<float> CVarBreathCold(
+		TEXT("CN.Breath.Cold"), -1.0f,
+		TEXT("0 to 1 = use this cold instead of the cold volumes, -1 = off"));
+
+	static TAutoConsoleVariable<int32> CVarBreathDebug(
+		TEXT("CN.Breath.Debug"), 0,
+		TEXT("1 = show breathing rate, lungs and cold on screen"));
+}
+
 UBiometricsComponent::UBiometricsComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -55,6 +74,10 @@ void UBiometricsComponent::BeginPlay()
 void UBiometricsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	UpdateCold(DeltaTime);
+	UpdateBreath(DeltaTime);
+
 	if (bGodMode)
 	{
 		CurrentBPM = BaseBPM;
@@ -211,6 +234,94 @@ void UBiometricsComponent::UpdatePulseNoise(float DeltaTime)
 	{
 		UE_LOG(LogCNAI, Log, TEXT("Pulse audible at %.0f BPM, radius %.0f cm"), CurrentBPM, Radius);
 	}
+}
+
+void UBiometricsComponent::AddColdVolume(const ACNColdVolume* Volume)
+{
+	if (Volume) ColdVolumes.AddUnique(TWeakObjectPtr<const ACNColdVolume>(Volume));
+}
+
+void UBiometricsComponent::RemoveColdVolume(const ACNColdVolume* Volume)
+{
+	ColdVolumes.Remove(TWeakObjectPtr<const ACNColdVolume>(Volume));
+}
+
+void UBiometricsComponent::UpdateCold(float DeltaTime)
+{
+	float Target = 0.0f;
+	for (const TWeakObjectPtr<const ACNColdVolume>& Volume : ColdVolumes)
+	{
+		if (Volume.IsValid()) Target = FMath::Max(Target, Volume->Coldness);
+	}
+
+	const float Forced = CNBreathUtil::CVarBreathCold.GetValueOnGameThread();
+	if (Forced >= 0.0f) Target = Forced;
+
+	// The cold comes in about 3 s and takes 5 s to leave.
+	Target = FMath::Clamp(Target, 0.0f, 1.0f);
+	ColdAmount = FMath::FInterpConstantTo(ColdAmount, Target, DeltaTime, Target > ColdAmount ? 0.33f : 0.2f);
+}
+
+void UBiometricsComponent::UpdateBreath(float DeltaTime)
+{
+	using namespace CNBreathUtil;
+
+	BreathWeight = FMath::FInterpConstantTo(BreathWeight, bHasPassedOut ? 0.0f : 1.0f, DeltaTime, 2.0f);
+	ShiverTime += DeltaTime;
+
+	const float Effort = FMath::Clamp((CurrentBPM - BaseBPM) / FMath::Max(MaxBPM - BaseBPM, 1.0f), 0.0f, 1.0f);
+	const float TargetDepth = bIsCalibrating ? FMath::Max(Effort, 0.6f) : Effort;
+	BreathDepth = FMath::FInterpTo(BreathDepth, TargetDepth, DeltaTime, 2.0f);
+
+	if (bIsHoldingBreath)
+	{
+		LungFill = FMath::FInterpTo(LungFill, 1.0f, DeltaTime, 6.0f);
+		// On release he breathes out from exactly this fill.
+		BreathPhase = InhaleShare + (1.0f - InhaleShare) * FMath::Acos(FMath::Clamp(2.0f * LungFill - 1.0f, -1.0f, 1.0f)) / UE_PI;
+		bBreathHeld = true;
+		return;
+	}
+
+	const float Rate = (bIsCalibrating ? BreathsPerMinuteCalibrating : FMath::Lerp(BreathsPerMinuteAtRest, BreathsPerMinuteAtMax, Effort))
+		+ ColdExtraBreathsPerMinute * ColdAmount;
+
+	const bool bWasBreathingIn = BreathPhase < InhaleShare || bBreathHeld;
+	bBreathHeld = false;
+	BreathPhase = FMath::Fmod(BreathPhase + Rate / 60.0f * DeltaTime, 1.0f);
+
+	const bool bBreathingIn = BreathPhase < InhaleShare;
+	LungFill = bBreathingIn
+		? 0.5f - 0.5f * FMath::Cos(UE_PI * BreathPhase / InhaleShare)
+		: 0.5f + 0.5f * FMath::Cos(UE_PI * (BreathPhase - InhaleShare) / (1.0f - InhaleShare));
+
+	if (bWasBreathingIn && !bBreathingIn && ColdAmount >= MinVaporCold && !bHasPassedOut)
+	{
+		OnColdBreath.Broadcast(ColdAmount);
+	}
+
+#if ENABLE_DRAW_DEBUG
+	if (CVarBreathDebug.GetValueOnGameThread() != 0 && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(static_cast<uint64>(GetUniqueID()), 0.0f, FColor::Cyan,
+			FString::Printf(TEXT("BREATH %.0f BPM = %.0f/min  depth %.2f  lungs %.2f  cold %.2f"), CurrentBPM, Rate, BreathDepth, LungFill, ColdAmount));
+	}
+#endif
+}
+
+void UBiometricsComponent::GetBreathPose(FRotator& Chest, FRotator& Neck, FVector& Shoulders) const
+{
+	const float Shallow = 1.0f - 0.4f * ColdAmount;
+	const float Tilt = FMath::Lerp(ChestTiltAtRest, ChestTiltAtMax, BreathDepth) * Shallow * (LungFill - 0.5f) * BreathWeight;
+	const float Lift = FMath::Lerp(ShoulderLiftAtRest, ShoulderLiftAtMax, BreathDepth) * Shallow * LungFill;
+
+	// Bursts of shivering, never a constant buzz.
+	const float Burst = FMath::Clamp(0.4f + FMath::PerlinNoise1D(ShiverTime * 0.7f), 0.0f, 1.0f);
+	const float Shiver = ColdAmount * Burst * FMath::Sin(UE_TWO_PI * CNBreathUtil::ShiverHz * ShiverTime) * BreathWeight;
+
+	// Mannequin spine and neck bones: X runs up the spine, Y forward, Z to the right. Negative yaw leans back.
+	Chest = FRotator(0.0f, -Tilt, ShiverAngle * Shiver);
+	Neck = FRotator(0.0f, 0.7f * Tilt, -0.5f * ShiverAngle * Shiver);
+	Shoulders = FVector(0.0f, 0.0f, (Lift + ColdShoulderLift * ColdAmount) * BreathWeight + 0.2f * Shiver);
 }
 
 void UBiometricsComponent::UpdateSprintNoise(float DeltaTime, float Speed)
