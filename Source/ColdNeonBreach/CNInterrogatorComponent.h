@@ -119,4 +119,5 @@ private:
 	/** Set while we walk up to the player. */
 	TWeakObjectPtr<AStateAIController> ApproachController;
 	float TimeToNextMove = 0.0f;
+	float TimeToWaitLog = 0.0f;
 };

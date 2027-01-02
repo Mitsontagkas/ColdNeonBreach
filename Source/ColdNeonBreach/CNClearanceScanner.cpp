@@ -2,6 +2,7 @@
 
 #include "CNClearanceScanner.h"
 #include "BiometricsComponent.h"
+#include "CNEnforcerCall.h"
 #include "CNInterrogationSubsystem.h"
 #include "CNMessageSubsystem.h"
 #include "CNSuspicionComponent.h"
@@ -15,10 +16,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
-#include "Perception/AIPerceptionComponent.h"
-#include "Perception/AISense_Sight.h"
 #include "Sound/SoundBase.h"
-#include "StateAIController.h"
 #include "TacticalComponent.h"
 
 #define LOCTEXT_NAMESPACE "ColdNeonClearanceScanner"
@@ -30,12 +28,6 @@ namespace CNClearanceScannerUtil
 	/** The scanner reacts this long after the player's voice, and never waits longer than the maximum for the voice itself. */
 	constexpr float PauseAfterVoice = 0.3f;
 	constexpr float MaxVoiceSeconds = 8.0f;
-
-	/** Longer than a frame, so the suspicion meter does not drop while the Enforcer is on the way. */
-	constexpr float DecayHoldSeconds = 0.3f;
-
-	/** Enforcers of the zones below do not hear the alarm. */
-	constexpr double AlarmHeight = 500.0;
 
 	/** Added to EnforcerOpenDistance before the bar closes again, so it does not flicker. */
 	constexpr float CloseMargin = 80.0f;
@@ -122,6 +114,7 @@ void ACNClearanceScanner::BeginPlay()
 void ACNClearanceScanner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (IsHoldingPlayer()) ReleasePlayer();
+	EnforcerCall.Stop();
 	if (UCNInterrogationSubsystem* Interrogation = UCNInterrogationSubsystem::Get(this))
 	{
 		Interrogation->OnInterrogationFinished.RemoveDynamic(this, &ACNClearanceScanner::HandleInterrogationFinished);
@@ -216,23 +209,17 @@ void ACNClearanceScanner::Tick(float DeltaTime)
 		break;
 
 	case EState::Alarm:
-	{
 		// The Enforcer arrived: he decides, not the clock.
-		const UCNInterrogationSubsystem* Interrogation = UCNInterrogationSubsystem::Get(this);
-		if (Interrogation && Interrogation->IsActive()) break;
+		if (EnforcerCall.Tick(*this, DeltaTime)) break;
 
-		if (UCNSuspicionComponent* Suspicion = PlayerSuspicion.Get())
-		{
-			Suspicion->HoldDecay(CNClearanceScannerUtil::DecayHoldSeconds);
-		}
 		TimeLeft -= DeltaTime;
 		if (TimeLeft <= 0.0f)
 		{
 			UE_LOG(LogCNGame, Log, TEXT("%s: nobody questioned the player, ready to ask again"), *GetName());
+			EnforcerCall.Stop();
 			State = EState::Idle;
 		}
 		break;
-	}
 
 	default:
 		break;
@@ -359,63 +346,15 @@ void ACNClearanceScanner::ReleasePlayer()
 // Alarm
 // -------------------------------------------------------------------------------------------------
 
-AStateAIController* ACNClearanceScanner::FindResponder(const FVector& Location) const
-{
-	AStateAIController* Nearest = nullptr;
-	double NearestDist = ResponderRadius;
-	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
-	{
-		const APawn* EnemyPawn = It->GetPawn();
-		if (!EnemyPawn || It->EnemyArchetype != EEnemyArchetype::HumanEnforcer || It->IsPawnIncapacitated()) continue;
-
-		// The standing guards only stare, so calling them would leave the player waiting.
-		const UCNInterrogatorComponent* Interrogator = EnemyPawn->FindComponentByClass<UCNInterrogatorComponent>();
-		if (!Interrogator || Interrogator->Questions.Num() == 0) continue;
-
-		const FVector ToEnemy = EnemyPawn->GetActorLocation() - Location;
-		if (FMath::Abs(ToEnemy.Z) > CNClearanceScannerUtil::AlarmHeight || ToEnemy.Size2D() > NearestDist) continue;
-
-		NearestDist = ToEnemy.Size2D();
-		Nearest = *It;
-	}
-	return Nearest;
-}
-
 void ACNClearanceScanner::RaiseAlarm(const FText& HUDReason, const TCHAR* LogReason)
 {
 	ReleasePlayer();
 	State = EState::Alarm;
 	TimeLeft = AlarmSeconds;
 
-	APawn* Pawn = Player.Get();
-	UCNSuspicionComponent* Suspicion = PlayerSuspicion.Get();
-	if (Suspicion)
-	{
-		Suspicion->SetSuspicion(FMath::Max(Suspicion->GetSuspicion(), AlarmSuspicion));
-	}
+	const APawn* Responder = EnforcerCall.Start(*this, Player.Get(), AlarmSuspicion, ResponderRadius);
 
-	AStateAIController* Responder = Pawn ? FindResponder(Pawn->GetActorLocation()) : nullptr;
-	if (Responder)
-	{
-		// Perception reports only changes: an Enforcer that already sees the player must not walk off to "investigate".
-		const bool bSeesPlayer = Responder->AIPerceptionComp
-			&& Responder->AIPerceptionComp->HasActiveStimulus(*Pawn, UAISense::GetSenseID<UAISense_Sight>());
-		if (bSeesPlayer && Suspicion && Suspicion->IsWatched() && Responder->TargetPlayer == nullptr)
-		{
-			Responder->BeginWatchingSuspect(Suspicion);
-		}
-		else
-		{
-			// He sees the player on the way, and the full suspicion meter makes him stop and ask.
-			Responder->ReceiveAllyAlert(Pawn, Pawn->GetActorLocation());
-		}
-	}
-	else
-	{
-		UE_LOG(LogCNGame, Warning, TEXT("%s: no Enforcer with Questions within %.0f cm"), *GetName(), ResponderRadius);
-	}
-
-	UE_LOG(LogCNGame, Log, TEXT("%s: alarm (%s), %s comes to ask"), *GetName(), LogReason, *GetNameSafe(Responder ? Responder->GetPawn() : nullptr));
+	UE_LOG(LogCNGame, Log, TEXT("%s: alarm (%s), %s comes to ask"), *GetName(), LogReason, *GetNameSafe(Responder));
 	UCNMessageSubsystem::SendHUD(this,
 		FText::Format(LOCTEXT("Alarm", "{0}. STAY WHERE YOU ARE, AN ENFORCER IS COMING"), HUDReason), ECNMessageSeverity::Alert, 5.0f);
 	OnAlarmRaised();
@@ -423,7 +362,15 @@ void ACNClearanceScanner::RaiseAlarm(const FText& HUDReason, const TCHAR* LogRea
 
 void ACNClearanceScanner::HandleInterrogationFinished(bool bPassed)
 {
-	if (State != EState::Alarm || !bPassed) return;
+	if (State != EState::Alarm) return;
+
+	EnforcerCall.Stop();
+	if (!bPassed)
+	{
+		// Arrested. Only with god mode does the run go on, and then the gate asks again.
+		State = EState::Idle;
+		return;
+	}
 
 	// The Enforcer cleared the player, so no gate asks again.
 	UE_LOG(LogCNGame, Log, TEXT("%s: cleared by the Enforcer, the gates open"), *GetName());
@@ -442,6 +389,7 @@ void ACNClearanceScanner::OpenGate()
 	if (State == EState::Open) return;
 
 	if (IsHoldingPlayer()) ReleasePlayer();
+	EnforcerCall.Stop();
 	State = EState::Open;
 	UE_LOG(LogCNGame, Log, TEXT("%s: open"), *GetName());
 	OnGateOpened();
@@ -449,18 +397,9 @@ void ACNClearanceScanner::OpenGate()
 
 bool ACNClearanceScanner::IsEnforcerAtBar() const
 {
-	const FVector BarLocation = Blocker->GetComponentLocation();
-	const double Reach = EnforcerOpenDistance + (bBarOpen ? CNClearanceScannerUtil::CloseMargin : 0.0f);
-	for (TActorIterator<AStateAIController> It(GetWorld()); It; ++It)
-	{
-		const APawn* EnemyPawn = It->GetPawn();
-		// While he asks through the bar, it stays closed.
-		if (!EnemyPawn || It->EnemyArchetype != EEnemyArchetype::HumanEnforcer || It->bInterrogating) continue;
-
-		const FVector ToEnemy = EnemyPawn->GetActorLocation() - BarLocation;
-		if (ToEnemy.Size2D() <= Reach && FMath::Abs(ToEnemy.Z) <= CNClearanceScannerUtil::AlarmHeight) return true;
-	}
-	return false;
+	// While he asks through the bar, it stays closed.
+	return FCNEnforcerCall::IsEnforcerNear(*this, Blocker->GetComponentLocation(),
+		EnforcerOpenDistance + (bBarOpen ? CNClearanceScannerUtil::CloseMargin : 0.0f));
 }
 
 bool ACNClearanceScanner::IsPlayerInBar() const

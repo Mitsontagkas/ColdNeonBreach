@@ -56,6 +56,9 @@ public:
 	/** Nobody is being questioned, the pause after the last pass is over, and the suspect can be stopped. */
 	bool CanStart(const APawn* InSuspect) const;
 
+	/** An alarm called the Enforcer: he asks even if the last interrogation was a moment ago. */
+	void EndCooldown() { NextAllowedTime = 0.0; }
+
 	bool StartInterrogation(UCNInterrogatorComponent* InInterrogator, AStateAIController* InController, APawn* InSuspect);
 
 	/** Key 1, 2 or 3. Other numbers are ignored. */
