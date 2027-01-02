@@ -175,9 +175,10 @@ public:
 
 	/**
 	 * A MoveTo fails at once when its goal is off the NavMesh, e.g. in a passage that is too narrow for an Enforcer.
-	 * True = Location is such a place, and OutPoint is the closest spot next to it where this pawn can stand.
+	 * True = Location is such a place, and OutPoint is the closest spot next to it where this pawn can stand,
+	 * up to MaxDistance (cm) away on each axis.
 	 */
-	bool FindSpotNextTo(const FVector& Location, FVector& OutPoint) const;
+	bool FindSpotNextTo(const FVector& Location, FVector& OutPoint, double MaxDistance = 200.0) const;
 
 	/** Arrest when the target is within ArrestRange and visible. True if the run ended. */
 	bool TryArrestTarget();
