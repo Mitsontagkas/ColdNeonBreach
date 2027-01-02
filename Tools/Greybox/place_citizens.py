@@ -26,13 +26,18 @@ importlib.reload(build_zone_a)  # the Editor keeps modules loaded between runs
 
 BLUEPRINT = "/Game/Blueprints/CustomBP/BP_Citizen"
 ANIMATIONS = "/Game/Characters/UEFN_Mannequin/Animations"
-STAND = ("M_Neutral_Stand_Idle_Loop",)
+NEUTRAL = ("M_Neutral_Stand_Idle_Loop",)  # one foot forward
+RELAXED = ("M_Relaxed_Stand_Idle_Loop",)
+# Idle breaks: small moves that are played in a loop. Any M_Relaxed_Stand_Idle_Break_v01 to v08 fits here.
+BREAK_1 = ("M_Relaxed_Stand_Idle_Break_v02",)
+BREAK_2 = ("M_Relaxed_Stand_Idle_Break_v04",)
+BREAK_3 = ("M_Relaxed_Stand_Idle_Break_v06",)
 SIT = ("M_interaction_bench_idle_loop", "M_interaction_bench_idle_loop_Montage")  # the first one that exists
 TAG = "CN_Citizen"
 HALF_HEIGHT = 90.0  # Capsule Half Height of BP_Citizen: the actor's origin is this far above the floor
 
-# The pivot of the bench clip was not measured. If they float in front of the bench or look at the wall, change these.
-SEAT_Y = 500
+# Pivot of the seated pair. A larger Y moves them further back on the bench.
+SEAT_Y = 520
 SEAT_YAW = -90
 
 # (label, clip, local x, local y, yaw). Same axes as build_zone_a.py. Yaw: 0 = east, 90 = south, 180 = west, -90 = north.
@@ -41,20 +46,20 @@ CITIZENS = [
     ("A0_Seated_1", SIT, 7400, SEAT_Y, SEAT_YAW),
     ("A0_Seated_2", SIT, 8000, SEAT_Y, SEAT_YAW),
     # A1: queues at gates 1 and 2. Gates 3 and 4, next to A-CP0, stay free for the player.
-    ("A1_Queue1_1", STAND, 5590, 1440, 90),
-    ("A1_Queue1_2", STAND, 5615, 1320, 84),
-    ("A1_Queue1_3", STAND, 5592, 1205, 95),
-    ("A1_Queue2_1", STAND, 6210, 1435, 92),
-    ("A1_Queue2_2", STAND, 6188, 1315, 97),
-    ("A1_Queue2_3", STAND, 6206, 1190, 86),
+    ("A1_Queue1_1", RELAXED, 5590, 1440, 90),
+    ("A1_Queue1_2", BREAK_1, 5615, 1320, 84),
+    ("A1_Queue1_3", NEUTRAL, 5592, 1205, 95),
+    ("A1_Queue2_1", BREAK_2, 6210, 1435, 92),
+    ("A1_Queue2_2", RELAXED, 6188, 1315, 97),
+    ("A1_Queue2_3", BREAK_3, 6206, 1190, 86),
     # A3: around the holo, off E3's line (y 3200) and off the way to the turnstile (y 3700).
-    ("A3_Holo_1", STAND, 5020, 2490, 11),
-    ("A3_Holo_2", STAND, 5060, 2740, -14),
-    ("A3_Holo_3", STAND, 6180, 2470, 167),
-    ("A3_Holo_4", STAND, 6140, 2700, -169),
+    ("A3_Holo_1", RELAXED, 5020, 2490, 11),
+    ("A3_Holo_2", BREAK_3, 5060, 2740, -14),
+    ("A3_Holo_3", NEUTRAL, 6180, 2470, 167),
+    ("A3_Holo_4", RELAXED, 6140, 2700, -169),
     # A3: two people talking under the screen of the east wall.
-    ("A3_Talk_1", STAND, 8620, 2190, 90),
-    ("A3_Talk_2", STAND, 8605, 2310, -90),
+    ("A3_Talk_1", BREAK_1, 8620, 2190, 90),
+    ("A3_Talk_2", BREAK_2, 8605, 2310, -90),
 ]
 
 # --- UNREAL ---------------------------------------------------------------------------------------------------
@@ -88,7 +93,7 @@ def main(args):
         citizen_class = unreal.EditorAssetLibrary.load_blueprint_class(BLUEPRINT)
         if not citizen_class:
             raise RuntimeError("%s not found. Make it first (guide a-crowd.md)." % BLUEPRINT)
-        clips = {names: find_animation(names) for names in (STAND, SIT)}
+        clips = {names: find_animation(names) for names in {citizen[1] for citizen in CITIZENS}}
 
     def level_name(level):
         return level.get_outer().get_name()
